@@ -1065,7 +1065,7 @@ impl SynthesizerCore {
         if self.system_parameters.gs_reverb_lock {
             return;
         }
-        if macro_num > 7 {
+        if macro_num > 8 {
             // Invalid macros are ignored
             // Testcase: 18 - Dichromatic Lotus Butterfly ~ Ancients (ZUN).mid
             SpessaLog::warn(&format!("Invalid reverb macro: {}", macro_num));
@@ -1131,6 +1131,14 @@ impl SynthesizerCore {
                 rev.set_pre_lowpass(0);
                 rev.set_time(64);
                 rev.set_delay_feedback(32);
+            }
+            8 => {
+                // Spessa 1
+                // Hall 2 but with the dattorro reverb
+                rev.set_character(8);
+                rev.set_pre_lowpass(0);
+                rev.set_time(64);
+                rev.set_delay_feedback(0);
             }
             _ => {}
         }

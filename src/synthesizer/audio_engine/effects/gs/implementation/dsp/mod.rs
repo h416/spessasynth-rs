@@ -3,6 +3,7 @@
 
 pub mod blocks;
 pub mod conversion;
+pub mod dattorro;
 pub mod effect_list;
 pub mod effects;
 pub mod enums;
