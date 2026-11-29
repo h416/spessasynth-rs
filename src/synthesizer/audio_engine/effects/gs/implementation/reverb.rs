@@ -6,8 +6,10 @@ use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::send_input::{
     LEVEL_UNITY, SendInput,
 };
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::dattorro::DattorroReverb;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
+use crate::synthesizer::audio_engine::synth_constants::GS_SENDS_GAIN;
 
 /// Equivalent to: GSReverbParameter
 #[derive(Clone, Debug)]
@@ -247,6 +249,12 @@ const CHARACTERS: [ReverbCharacter; 6] = [
 /// Characters 0 to 5 run the tanks, these two run a single feedback delay line.
 const CHARACTER_DELAY: u8 = 6;
 const CHARACTER_PANNING_DELAY: u8 = 7;
+/// The pre v4.4.11 GS Reverb.
+const CHARACTER_DATTORRO: u8 = 8;
+
+/// The pre v4.4.11 GS Reverb's output gain per LEVEL step.
+/// It is tuned without the gain of the GS sends, so we take it out.
+const DATTORRO_LEVEL_GAIN: f64 = 1.0 / (345.0 * GS_SENDS_GAIN);
 
 /// The longest any character makes a diffuser stage, in 32 kHz samples.
 /// Equivalent to: MAX_DIFFUSER
@@ -385,6 +393,7 @@ impl ReverbTank {
 /// The characters differ in the delays, the taps and the damping.
 /// The two delay characters are a single delay line with a feedback. The DLL's 1/4 input gain and four equal 1/4
 /// taps cancel there, so neither appears.
+/// Character 8 is the pre v4.4.11 GS Reverb (a Dattorro reverb tuned as Hall 2).
 ///
 /// The delays are the 32 kHz sample counts of the Sound Canvas, rounded to whole samples at the host rate.
 pub struct DefaultGSReverb {
@@ -401,6 +410,7 @@ pub struct DefaultGSReverb {
     tap_delays: [isize; 8],
     /// The line of the delay characters.
     delay_line: DelayLine,
+    dattorro: DattorroReverb,
 
     input_gain: f64,
     /// The gain per pass through a tank, before the damping.
@@ -438,6 +448,7 @@ impl DefaultGSReverb {
             taps: [Line::Diffuser4; 8],
             tap_delays: [0; 8],
             delay_line: DelayLine::new(((DELAY_BASE + DELAY_STEP * 127.0) * step).ceil()),
+            dattorro: DattorroReverb::new(sample_rate),
             input_gain: 0.0,
             time_gain: 0.0,
             output_gain: 1.0,
@@ -465,6 +476,7 @@ impl DefaultGSReverb {
     pub fn set_level(&mut self, value: u8) {
         self.level = value;
         self.output_gain = value as f64 / LEVEL_UNITY;
+        self.dattorro.gain = value as f64 * DATTORRO_LEVEL_GAIN;
     }
 
     pub fn delay_feedback(&self) -> u8 {
@@ -515,6 +527,7 @@ impl DefaultGSReverb {
         self.time = value;
         let value = (value as f64).clamp(0.0, 127.0);
         self.time_gain = (FEEDBACK_LIMIT * value.min(TIME_AT_LIMIT)) / TIME_AT_LIMIT;
+        self.dattorro.decay = 1.2 * (0.05 + (0.65 * value) / 127.0);
         self.delay_samples = to_host_samples(DELAY_BASE + DELAY_STEP * value, self.step);
         self.delay_half_samples = to_host_samples(DELAY_BASE + (DELAY_STEP / 2.0) * value, self.step);
     }
@@ -527,6 +540,7 @@ impl DefaultGSReverb {
         self.pre_delay_time = value;
         self.pre_delay_samples =
             js_round(((value as f64).clamp(0.0, MAX_PRE_DELAY) * self.sample_rate) / 1000.0) as isize;
+        self.dattorro.pre_delay = self.pre_delay_samples as f64;
     }
 
     pub fn pre_lowpass(&self) -> u8 {
@@ -536,6 +550,8 @@ impl DefaultGSReverb {
     pub fn set_pre_lowpass(&mut self, value: u8) {
         self.pre_lowpass = value;
         self.input.set_pre_low_pass(value as f64);
+        // Math.min(1, 0.2 + (7 - Math.max(0, Math.min(value, 7))) / 14)
+        self.dattorro.pre_lpf = (0.2 + (7.0 - (value as f64).clamp(0.0, 7.0)) / 14.0).min(1.0);
     }
 
     fn line(&self, line: Line) -> &DelayLine {
@@ -560,6 +576,12 @@ impl DefaultGSReverb {
         start_index: usize,
         sample_count: usize,
     ) {
+        if self.character == CHARACTER_DATTORRO {
+            // Pre v4.4.11 GS Reverb
+            // Process as is
+            self.dattorro.process(input, output_left, output_right, start_index, sample_count);
+            return;
+        }
         if self.delay_character {
             self.process_delay(input, output_left, output_right, start_index, sample_count);
             return;
@@ -632,6 +654,7 @@ impl DefaultGSReverb {
         self.left.clear();
         self.right.clear();
         self.delay_line.clear();
+        self.dattorro.clear();
     }
 
     /// The delay characters: one delay line that feeds back.
