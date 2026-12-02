@@ -198,7 +198,7 @@ impl ModulatorSource {
     /// Equivalent to: ModulatorCurve.isIdentical(other) / CustomCurve.isIdentical(other)
     fn curve_is_identical(&self, other: &ModulatorSource) -> bool {
         match (&self.custom_curve, &other.custom_curve) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.points() == b.points(),
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.is_identical(b),
             (None, None) => {
                 // A custom curve is only identical to a custom curve with the same points, never to an unresolved one
                 self.curve_type == other.curve_type

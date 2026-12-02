@@ -335,7 +335,47 @@ pub fn select_patch<'a>(
         return_replacement(0);
         return &patches[0];
     }
-    if !is_xg {
+    if is_xg {
+        // SF2 stores one bank number, read as the MSB, so an XG variation may sit there.
+        // A program with variations on MSB 0 stores them by the LSB, so its other MSBs are real banks.
+        // MSB 48, 64 and 126 are voice banks of their own (extra voices, SFX and SFX kits in MU2000EX).
+        // In a stack, such a program also hides the SF2 variations of other banks.
+        // We keep this because the presets don't say which bank they come from.
+        // For the same reason, trimming away its unused variations on MSB 0 turns the check back on.
+        // This only matters if a file also selects that SF2 preset by its MSB, so it stays.
+        let sf2_variation = bank_msb == 0
+            && bank_lsb != 48
+            && bank_lsb != 64
+            && bank_lsb != 126
+            && !matching_programs
+                .iter()
+                .any(|&i| patches[i].bank_msb == 0 && patches[i].bank_lsb != 0);
+        // A sound effect request stays in its bank if the program has LSB 0 there.
+        // Otherwise, XG devices play MSB 0 LSB 0 for a variation they do not have.
+        // The same LSB on another MSB is often an unrelated voice.
+        // GM2 has its base voices on its default MSB, so that one goes first.
+        // Testcase: th06_08.mid (the Kr.Palto47 MU2000EX one)
+        let find_bank = |msb: u8| {
+            matching_programs
+                .iter()
+                .find(|&&i| patches[i].bank_msb == msb && patches[i].bank_lsb == 0)
+                .copied()
+        };
+        let p = (if sf2_variation { find_bank(bank_lsb) } else { None })
+            .or_else(|| {
+                if bank_msb == 64 || bank_msb == 126 {
+                    find_bank(bank_msb)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| find_bank(BankSelectHacks::get_default_bank(system)))
+            .or_else(|| find_bank(0));
+        if let Some(i) = p {
+            return_replacement(i);
+            return &patches[i];
+        }
+    } else {
         // In GS (and GM, which follows it) the LSB selects the map and a missing variation stays in its map.
         // So we prefer capital rather than lsb with same msb + program
         if let Some(&i) = matching_programs
@@ -890,13 +930,57 @@ mod select_patch_tests {
     fn test_xg_special_lsb64_does_not_fall_back_to_bank64() {
         let presets = vec![
             melodic(10, 64, 0), // bank_msb=64 (SFX voice bank)
-            melodic(10, 0, 0),
+            melodic(10, 5, 0),
         ];
         // With XG, bank_lsb=64 must not fall back to bank_msb=64 or bank_lsb=64 match
         let p = select(&presets, patch(10, 0, 64), MIDISystem::Xg, false);
         // Falls through to first matching program
         assert_eq!(p.program, 10);
         assert_eq!(p.bank_msb, 64);
+    }
+
+    // --- XG melodic fallback ---
+
+    #[test]
+    fn test_xg_missing_variation_plays_capital() {
+        let presets = vec![melodic(10, 64, 0), melodic(10, 0, 0)];
+        // LSB 64 is a voice bank of its own, so it is not looked up on MSB 64
+        let p = select(&presets, patch(10, 0, 64), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (0, 0));
+        // A missing variation plays MSB 0 LSB 0, not the same LSB on another MSB
+        let presets = vec![melodic(10, 3, 5), melodic(10, 0, 0)];
+        let p = select(&presets, patch(10, 0, 5), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (0, 0));
+    }
+
+    #[test]
+    fn test_xg_sf2_variation_on_msb() {
+        // An SF2 stores the variation as the MSB
+        let presets = vec![melodic(10, 0, 0), melodic(10, 8, 0)];
+        let p = select(&presets, patch(10, 0, 8), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (8, 0));
+        // A program with variations on MSB 0 stores them by the LSB, so MSB 8 is a real bank
+        let presets = vec![melodic(10, 0, 0), melodic(10, 8, 0), melodic(10, 0, 3)];
+        let p = select(&presets, patch(10, 0, 8), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (0, 0));
+    }
+
+    #[test]
+    fn test_xg_sfx_bank_stays_in_its_bank() {
+        let presets = vec![melodic(10, 0, 0), melodic(10, 64, 0)];
+        let p = select(&presets, patch(10, 64, 3), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (64, 0));
+        // Not for other MSBs
+        let presets = vec![melodic(10, 0, 0), melodic(10, 48, 0)];
+        let p = select(&presets, patch(10, 48, 3), MIDISystem::Xg, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (0, 0));
+    }
+
+    #[test]
+    fn test_gm2_prefers_default_bank() {
+        let presets = vec![melodic(10, 0, 0), melodic(10, 121, 0)];
+        let p = select(&presets, patch(10, 121, 7), MIDISystem::Gm2, false);
+        assert_eq!((p.bank_msb, p.bank_lsb), (121, 0));
     }
 
     #[test]

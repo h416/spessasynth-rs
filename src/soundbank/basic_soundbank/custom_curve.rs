@@ -2,36 +2,19 @@
 //! Ported from: src/soundbank/basic_soundbank/custom_curve.ts
 //!
 //! Not ported (API only, no effect on the MIDI-to-WAV output): the links to the elements that use a curve
-//! (`linkedTo`, `useCount`, `linkTo`, `unlinkFrom`) and `setPoints`. They keep the curves of an edited bank
-//! consistent. A Rust curve is shared by the sources that use it (`Arc`) and never changes after loading.
+//! (`linkedTo`, `useCount`, `linkTo`, `unlinkFrom`), `setPoints`, `copyFrom` and `write`. They keep the curves of
+//! an edited bank consistent, or write them to a new bank. A Rust curve is shared by the sources that use it (`Arc`)
+//! and never changes after loading, so `points` is built on each call instead of cached (`POINTS_CACHE`).
 
-use std::sync::LazyLock;
+use crate::utils::byte_functions::little_endian::read_little_endian_indexed;
+use crate::utils::indexed_array::IndexedByteArray;
 
-use crate::soundbank::basic_soundbank::modulator_curve::SOURCE_VALUE_7_BIT;
-
-/// The source values a 7-bit value reaches, in either direction (x and 16384 - x).
-/// Equivalent to: GRID_POSITIONS
-static GRID_POSITIONS: LazyLock<Vec<i32>> = LazyLock::new(|| {
-    let mut positions: Vec<i32> = Vec::new();
-    let forward = SOURCE_VALUE_7_BIT.iter().map(|&x| x as i32);
-    let reversed = SOURCE_VALUE_7_BIT.iter().map(|&x| 16_384 - x as i32);
-    for x in forward.chain(reversed) {
-        if !positions.contains(&x) {
-            positions.push(x);
-        }
-    }
-    positions
-});
-
-/// Maps a value of [`GRID_POSITIONS`] to its slot in the grids of a curve, -1 for any other value.
-/// Equivalent to: GRID_SLOT
-static GRID_SLOT: LazyLock<Vec<i16>> = LazyLock::new(|| {
-    let mut slots = vec![-1i16; 16_385];
-    for (slot, &x) in GRID_POSITIONS.iter().enumerate() {
-        slots[x as usize] = slot as i16;
-    }
-    slots
-});
+/// The size of the start table at the front of a curve's packed data.
+/// A curve keeps its points in one `u16` array: the start table first, then every x, then every y.
+/// Entry c of the start table is one more than the last point with x <= c * 512, 0 if there is none,
+/// so `get_y` only searches the points of one bucket.
+/// Equivalent to: START_SIZE
+const START_SIZE: usize = 33;
 
 /// A single point of a [`CustomCurve`].
 /// Equivalent to: CustomCurvePoint
@@ -55,98 +38,180 @@ pub struct CustomCurvePoint {
 pub struct CustomCurve {
     /// The name of the curve, up to 40 characters are written.
     pub name: String,
-    stored_points: Vec<CustomCurvePoint>,
-    // The points, for the evaluation
-    px: Vec<i32>,
-    py: Vec<f64>,
-    // For each x >> 7 (0 to 128): the last point with x <= (x >> 7) * 128, -1 if there is none
-    start: [i32; 129],
-    // The unipolar and bipolar outputs at every value a 7-bit source reaches, so they are a single read
-    grid_unipolar: Vec<f32>,
-    grid_bipolar: Vec<f32>,
+    // The start table and the points (see START_SIZE)
+    data: Vec<u16>,
 }
 
 /// Custom curves are the same only if their points are.
 /// Equivalent to: isIdentical(other)
 impl PartialEq for CustomCurve {
     fn eq(&self, other: &Self) -> bool {
-        self.stored_points == other.stored_points
+        self.is_identical(other)
     }
 }
 
 impl CustomCurve {
-    /// Creates a new custom curve. `points` are ordered by `x`, at least two are needed.
+    /// Creates a new custom curve. `points` are ordered by `x`, at least two and at most 65,535 are needed.
     /// Returns the error message of the TS constructor if the points are invalid.
     /// Equivalent to: constructor(points, name)
     pub fn new(points: &[CustomCurvePoint], name: &str) -> Result<Self, String> {
-        let stored_points = Self::check_points(points)?;
-        let mut curve = Self {
-            name: name.to_string(),
-            stored_points,
-            px: Vec::new(),
-            py: Vec::new(),
-            start: [0; 129],
-            grid_unipolar: vec![0.0; GRID_POSITIONS.len()],
-            grid_bipolar: vec![0.0; GRID_POSITIONS.len()],
-        };
-        curve.precompute();
-        Ok(curve)
+        let data = Self::pack(points)?;
+        Ok(Self::from_packed(data, name))
     }
 
     /// The curve points, ordered by `x`.
     /// Equivalent to: get points
-    pub fn points(&self) -> &[CustomCurvePoint] {
-        &self.stored_points
+    pub fn points(&self) -> Vec<CustomCurvePoint> {
+        let count = self.point_count();
+        (0..count)
+            .map(|i| CustomCurvePoint {
+                x: self.data[START_SIZE + i] as i32,
+                y: self.data[START_SIZE + count + i] as i32,
+            })
+            .collect()
     }
 
-    /// Validates the points.
-    /// Equivalent to: checkPoints(points) (private static)
-    fn check_points(points: &[CustomCurvePoint]) -> Result<Vec<CustomCurvePoint>, String> {
-        if points.len() < 2 {
+    /// The number of points in the curve.
+    /// Equivalent to: get pointCount
+    pub fn point_count(&self) -> usize {
+        (self.data.len() - START_SIZE) >> 1
+    }
+
+    /// Reads a curve's points from its record in the CURV chunk, without making point objects.
+    /// `data` is the chunk data, at the first point.
+    /// Returns the error message if the points are invalid. The data's index is then left inside the record.
+    /// Equivalent to: CustomCurve.read(data, pointCount, name)
+    pub fn read(
+        data: &mut IndexedByteArray,
+        point_count: usize,
+        name: &str,
+    ) -> Result<Self, String> {
+        let mut packed = vec![0u16; START_SIZE + 2 * point_count];
+        for i in 0..point_count {
+            let x = read_little_endian_indexed(data, 2);
+            let y = read_little_endian_indexed(data, 2);
+            if x > 16_384 || y > 16_384 {
+                return Err(format!("Custom curve point {i} ({x}, {y}) is out of range!"));
+            }
+            packed[START_SIZE + i] = x as u16;
+            packed[START_SIZE + point_count + i] = y as u16;
+        }
+        Self::finish_packed(&mut packed)?;
+        Ok(Self::from_packed(packed, name))
+    }
+
+    /// Makes a curve from packed points that are already checked.
+    /// Equivalent to: fromPacked(data, name) (private static)
+    fn from_packed(data: Vec<u16>, name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            data,
+        }
+    }
+
+    /// Validates the points and packs them.
+    /// Equivalent to: pack(points) (private static)
+    fn pack(points: &[CustomCurvePoint]) -> Result<Vec<u16>, String> {
+        if points.len() > 0xff_ff {
             return Err(format!(
-                "A custom curve needs at least 2 points, got {}.",
+                "A custom curve can have at most 65535 points, got {}.",
                 points.len()
             ));
         }
+        let count = points.len();
+        let mut data = vec![0u16; START_SIZE + 2 * count];
         for (i, p) in points.iter().enumerate() {
+            // Checked before storing, as the array would wrap or truncate the value
             if p.x < 0 || p.x > 16_384 || p.y < 0 || p.y > 16_384 {
                 return Err(format!(
                     "Custom curve point {} ({}, {}) is out of range.",
                     i, p.x, p.y
                 ));
             }
-            if i > 0 && p.x < points[i - 1].x {
+            data[START_SIZE + i] = p.x as u16;
+            data[START_SIZE + count + i] = p.y as u16;
+        }
+        Self::finish_packed(&mut data)?;
+        Ok(data)
+    }
+
+    /// Checks the count and the order of the packed points and fills the start table.
+    /// The range is checked by `pack` and `read`, as they store the points.
+    /// Equivalent to: finishPacked(data) (private static)
+    fn finish_packed(data: &mut [u16]) -> Result<(), String> {
+        let count = (data.len() - START_SIZE) >> 1;
+        if count < 2 {
+            return Err(format!("A custom curve needs at least 2 points, got {count}."));
+        }
+        for i in 1..count {
+            let x = data[START_SIZE + i];
+            if x < data[START_SIZE + i - 1] {
                 return Err(format!(
                     "Custom curve point {} goes back in x ({} to {}).",
                     i,
-                    points[i - 1].x,
-                    p.x
+                    data[START_SIZE + i - 1],
+                    x
                 ));
             }
         }
-        Ok(points.to_vec())
+        let mut i: i32 = -1;
+        for c in 0..START_SIZE {
+            let x = (c * 512) as u16;
+            while i < count as i32 - 1 && data[START_SIZE + (i + 1) as usize] <= x {
+                i += 1;
+            }
+            data[c] = (i + 1) as u16;
+        }
+        Ok(())
+    }
+
+    /// Custom curves are the same only if their points are.
+    /// Equivalent to: isIdentical(other)
+    pub fn is_identical(&self, other: &CustomCurve) -> bool {
+        let a = &self.data;
+        let b = &other.data;
+        if a.len() != b.len() {
+            return false;
+        }
+        // The start tables are made from the points, so they match when the points do
+        a[START_SIZE..] == b[START_SIZE..]
     }
 
     /// Gets the curve's `y` for a source value (0 to 16,384).
     /// At a vertical step, the last point with that `x` wins.
     /// Equivalent to: getY(x)
     pub fn get_y(&self, x: i32) -> f64 {
-        let px = &self.px;
-        let last = px.len() as i32 - 1;
-        // Jump close to the segment, then step to the last point with px <= x
-        let mut i = self.start[(x >> 7) as usize];
-        while i < last && px[(i + 1) as usize] <= x {
-            i += 1;
+        let data = &self.data;
+        let count = (data.len() - START_SIZE) >> 1;
+        let last = count as i32 - 1;
+        let ys = START_SIZE + count;
+        // The last point with px <= x is between the start entries of this bucket and the next.
+        // Binary search
+        let bucket = (x >> 9) as usize;
+        let mut i = data[bucket] as i32 - 1;
+        let mut high = if bucket < START_SIZE - 1 {
+            data[bucket + 1] as i32 - 1
+        } else {
+            last
+        };
+        while i < high {
+            let middle = (i + high + 1) >> 1;
+            if data[START_SIZE + middle as usize] as i32 <= x {
+                i = middle;
+            } else {
+                high = middle - 1;
+            }
         }
         if i < 0 {
-            return self.py[0];
+            return data[ys] as f64;
         }
         if i == last {
-            return self.py[last as usize];
+            return data[ys + last as usize] as f64;
         }
         let i = i as usize;
-        let ay = self.py[i];
-        ay + ((self.py[i + 1] - ay) * (x - px[i]) as f64) / (px[i + 1] - px[i]) as f64
+        let ax = data[START_SIZE + i] as f64;
+        let ay = data[ys + i] as f64;
+        ay + ((data[ys + i + 1] as f64 - ay) * (x as f64 - ax)) / (data[START_SIZE + i + 1] as f64 - ax)
     }
 
     /// Gets the output of a source using this curve.
@@ -157,15 +222,6 @@ impl CustomCurve {
         let raw = raw as i32;
         // The reversed value is 16384 - x like the SF2 curves, so 64 stays the center
         let x = if is_negative { 16_384 - raw } else { raw };
-        // 7-bit sources always land on the grid
-        let slot = GRID_SLOT[x as usize];
-        if slot >= 0 {
-            return if is_bipolar {
-                self.grid_bipolar[slot as usize]
-            } else {
-                self.grid_unipolar[slot as usize]
-            };
-        }
         let y = self.get_y(x);
         // Rounded to a float like the built-in curve tables
         (if is_bipolar {
@@ -174,34 +230,13 @@ impl CustomCurve {
             y / 16_384.0
         }) as f32
     }
-
-    /// Builds the evaluation arrays from the points.
-    /// Equivalent to: precompute() (private)
-    fn precompute(&mut self) {
-        self.px = self.stored_points.iter().map(|p| p.x).collect();
-        self.py = self.stored_points.iter().map(|p| p.y as f64).collect();
-        let n = self.stored_points.len() as i32;
-        let mut i: i32 = -1;
-        for c in 0..=128i32 {
-            let x = c * 128;
-            while i < n - 1 && self.stored_points[(i + 1) as usize].x <= x {
-                i += 1;
-            }
-            self.start[c as usize] = i;
-        }
-        for (slot, &x) in GRID_POSITIONS.iter().enumerate() {
-            let y = self.get_y(x);
-            self.grid_unipolar[slot] = (y / 16_384.0) as f32;
-            self.grid_bipolar[slot] = ((y - 8192.0) / 8192.0) as f32;
-        }
-    }
 }
 
 impl std::fmt::Display for CustomCurve {
     /// Equivalent to: toString()
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.name.is_empty() {
-            write!(f, "Custom curve ({} points)", self.stored_points.len())
+            write!(f, "Custom curve ({} points)", self.point_count())
         } else {
             write!(f, "{}", self.name)
         }
@@ -237,5 +272,13 @@ mod tests {
         assert!(CustomCurve::new(&[p(0, 0)], "").is_err());
         assert!(CustomCurve::new(&[p(0, 0), p(-1, 0)], "").is_err());
         assert!(CustomCurve::new(&[p(10, 0), p(5, 0)], "").is_err());
+    }
+
+    #[test]
+    fn points_round_trip() {
+        let points = [p(0, 3), p(512, 7), p(512, 9), p(16_384, 16_384)];
+        let c = CustomCurve::new(&points, "").unwrap();
+        assert_eq!(c.points(), points.to_vec());
+        assert_eq!(c.point_count(), 4);
     }
 }
