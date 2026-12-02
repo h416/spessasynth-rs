@@ -2,7 +2,7 @@
 //! Ported from: src/soundbank/soundfont/read/curves.ts
 use std::sync::Arc;
 
-use crate::soundbank::basic_soundbank::custom_curve::{CustomCurve, CustomCurvePoint};
+use crate::soundbank::basic_soundbank::custom_curve::CustomCurve;
 use crate::utils::byte_functions::little_endian::read_little_endian_indexed;
 use crate::utils::byte_functions::string::read_binary_string_indexed;
 use crate::utils::loggin::SpessaLog;
@@ -32,14 +32,9 @@ pub fn read_curves(curve_chunk: &mut RIFFChunk) -> Vec<Option<Arc<CustomCurve>>>
         if data.current_index + point_count * 4 > data.len() {
             panic!("The CURV chunk is truncated at curve {c}.");
         }
-        let mut points = Vec::with_capacity(point_count);
-        for _ in 0..point_count {
-            let x = read_little_endian_indexed(data, 2) as i32;
-            let y = read_little_endian_indexed(data, 2) as i32;
-            points.push(CustomCurvePoint { x, y });
-        }
-        // The constructor validates the points
-        match CustomCurve::new(&points, &name) {
+        let record_end = data.current_index + point_count * 4;
+        // The points are read straight into the curve, which validates them
+        match CustomCurve::read(data, point_count, &name) {
             Ok(curve) => curves.push(Some(Arc::new(curve))),
             Err(error) => {
                 SpessaLog::warn(&format!(
@@ -48,6 +43,8 @@ pub fn read_curves(curve_chunk: &mut RIFFChunk) -> Vec<Option<Arc<CustomCurve>>>
                 curves.push(None);
             }
         }
+        // An invalid curve stops reading at its first bad point
+        data.current_index = record_end;
     }
     if data.current_index != data.len() {
         panic!(

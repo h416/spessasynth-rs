@@ -227,7 +227,7 @@ impl BasicSoundBank {
     }
 
     /// Adds multiple presets to the sound bank.
-    /// Equivalent to: public addPresets(...presets: BasicPreset[])
+    /// Equivalent to: public addPresets(...presets: BasicPreset[]) / public addPresetList(presets)
     pub fn add_presets(&mut self, presets: Vec<BasicPreset>) {
         self.presets.extend(presets);
     }
@@ -238,7 +238,7 @@ impl BasicSoundBank {
     }
 
     /// Adds multiple instruments to the sound bank.
-    /// Equivalent to: public addInstruments(...instruments: BasicInstrument[])
+    /// Equivalent to: public addInstruments(...instruments: BasicInstrument[]) / public addInstrumentList(instruments)
     pub fn add_instruments(&mut self, instruments: Vec<BasicInstrument>) {
         self.instruments.extend(instruments);
     }
@@ -249,7 +249,7 @@ impl BasicSoundBank {
     }
 
     /// Adds multiple samples to the sound bank.
-    /// Equivalent to: public addSamples(...samples: BasicSample[])
+    /// Equivalent to: public addSamples(...samples: BasicSample[]) / public addSampleList(samples)
     pub fn add_samples(&mut self, samples: Vec<BasicSample>) {
         self.samples.extend(samples);
     }
