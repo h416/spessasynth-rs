@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/output_mode_3d.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
 
 /// The speaker gain of the network, and how long the speaker/phones switch ramps (in seconds).
 const SPEAKER: f64 = 0.921_875;

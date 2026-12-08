@@ -36,8 +36,7 @@ pub struct GSThreeDDelay {
 impl GSThreeDDelay {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let stage = GSThreeDStageEffect::new(sample_rate, memory, DEFAULTS);
-        let mut delay = Delay::new(sample_rate, memory, 6, 501.0);
-        delay.set_feedback_tap(CENTER);
+        let mut delay = Delay::new(sample_rate, memory, 6, 501.0, CENTER);
         delay.set_damp_taps(true);
         let mut effect = Self {
             stage,

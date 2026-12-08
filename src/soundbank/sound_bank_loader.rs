@@ -15,7 +15,7 @@ use crate::utils::byte_functions::string::read_binary_string;
 /// Detects whether `data` is a DLS or SF2/SF3/SFE file, then parses it.
 ///
 /// The RIFF list-type FourCC is at bytes 8-11, or 12-15 for a 64-bit "RIFS" header.
-/// `"dls "` (case-insensitive) is DLS; anything else is parsed as a SoundFont.
+/// `"DLS "` is DLS; anything else is parsed as a SoundFont.
 ///
 /// # Panics
 /// Panics if the header is neither "RIFF" nor "RIFS", or if the underlying parser
@@ -32,16 +32,11 @@ pub fn load_sound_bank(data: Vec<u8>) -> BasicSoundBank {
 
     // Equivalent to: const check = rf64 ? buffer.slice(12, 16) : buffer.slice(8, 12);
     let check_offset = if rf64 { 12 } else { 8 };
-    let id = read_binary_string(&data, 4, check_offset).to_lowercase();
-    // 64-bit chunk sizes are only defined for SFe (SFe 4.0, section 3.1)
-    if rf64 && id != "sfen" {
-        panic!("Expected 'sfen' in a 'RIFS' file, got '{id}'");
-    }
-    if id == "dls " {
+    let id = read_binary_string(&data, 4, check_offset);
+    if id == "DLS " {
         // The magic happens here!
         return load_dls(&data);
     }
-    // TS: `new SoundFont2(buffer, id === "sfen")`; the SFE flag only sets the bank type
     parse_sound_font2(data)
 }
 
@@ -54,7 +49,7 @@ pub fn load_sound_bank(data: Vec<u8>) -> BasicSoundBank {
 /// # Panics
 /// Panics if `DownloadableSounds::read` returns an error.
 ///
-/// Equivalent to: the `dls ` branch of fromArrayBuffer (`DownloadableSounds.read(buffer).toSF()`)
+/// Equivalent to: the `DLS ` branch of fromArrayBuffer (`DownloadableSounds.read(buffer).toSF()`)
 fn load_dls(data: &[u8]) -> BasicSoundBank {
     let dls = DownloadableSounds::read(data).expect("Failed to parse DLS sound bank");
     dls.to_sf()
@@ -244,7 +239,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Format detection: bytes 8-11 must equal "dls " (case-insensitive)
+    // Format detection: bytes 8-11 must equal "DLS "
     // -----------------------------------------------------------------------
 
     #[test]

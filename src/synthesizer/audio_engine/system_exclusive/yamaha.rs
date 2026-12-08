@@ -4,7 +4,7 @@
 //! Reference: <http://www.studio4all.de/htmle/main91.html>
 
 use crate::midi::enums::midi_controllers;
-use crate::midi::midi_tools::sysex_data::{DEFAULT_XG_DRUM_MAP, MELODIC_MAP};
+use crate::midi::midi_tools::sysex_data::{DEFAULT_XG_DRUM_MAP, MELODIC_MAP, is_whole_parameter_message};
 use crate::synthesizer::audio_engine::channel::controller_matrix::MatrixSystem;
 use crate::synthesizer::audio_engine::channel::enums::{
     MatrixDestination, matrix_destinations, matrix_sources,
@@ -12,11 +12,11 @@ use crate::synthesizer::audio_engine::channel::enums::{
 use crate::synthesizer::audio_engine::channel::midi_channel::DrumLocks;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
 use crate::synthesizer::audio_engine::channel::parameters::midi::ChannelMidiParameterValue;
-use crate::synthesizer::audio_engine::system_exclusive::system_exclusive::sys_ex_not_recognized;
+use crate::synthesizer::audio_engine::system_exclusive::system_exclusive::{byte_at, sys_ex_not_recognized};
 use crate::synthesizer::audio_engine::synthesizer_core::SynthesizerCore;
 use crate::synthesizer::types::GlobalMIDIParameterChangeCallback;
 use crate::soundbank::types::MIDISystem;
-use crate::utils::loggin::spessa_synth_info;
+use crate::utils::loggin::{SpessaLog, spessa_synth_info};
 
 /// Equivalent to: XG_MATRIX_DESTINATIONS
 const XG_MATRIX_DESTINATIONS: [MatrixDestination; 6] = [
@@ -33,8 +33,18 @@ impl SynthesizerCore {
     /// Equivalent to: yamahaSystemExclusive(syx, channelOffset)
     pub fn handle_xg(&mut self, syx: &[u8], channel_offset: usize) {
         // XG sysex
-        if syx[2] != 0x4c {
+        if syx.get(2) != Some(&0x4c) {
             sys_ex_not_recognized(syx, "Yamaha");
+            return;
+        }
+        // Dump requests (2n) and parameter requests (3n) ask for data and have none to set
+        if syx[1] >> 4 == 2 || syx[1] >> 4 == 3 {
+            SpessaLog::xg_fail("System Exclusive", syx, "Requests are ignored.");
+            return;
+        }
+        // A cut off message would set F7 or nothing as its value, or read keys past the 128 there are
+        if !is_whole_parameter_message(syx, 3) {
+            SpessaLog::xg_fail("System Exclusive", syx, "Cut off.");
             return;
         }
 
@@ -55,9 +65,9 @@ impl SynthesizerCore {
                 // Master tune
                 0x00 => {
                     let tune = ((syx[6] as u32 & 15) << 12)
-                        | ((syx[7] as u32 & 15) << 8)
-                        | ((syx[8] as u32 & 15) << 4)
-                        | (syx[9] as u32 & 15);
+                        | ((byte_at(syx, 7) as u32 & 15) << 8)
+                        | ((byte_at(syx, 8) as u32 & 15) << 4)
+                        | (byte_at(syx, 9) as u32 & 15);
                     let cents = (tune as f64 - 1024.0) / 10.0;
                     self.set_midi_parameter(GlobalMIDIParameterChangeCallback::FineTune(cents));
                     spessa_synth_info(&format!("XG Master Tune. Cents: {}", cents));
@@ -117,7 +127,7 @@ impl SynthesizerCore {
             let data = data as i32;
             match a3 {
                 0x00 => {
-                    let effect_type = ((data << 8) | syx[7] as i32) as u16;
+                    let effect_type = ((data << 8) | byte_at(syx, 7) as i32) as u16;
                     self.xg_reverb_block.system.effect.set_type(effect_type);
                     spessa_synth_info(&format!("XG Reverb Type: {:x}", effect_type));
                 }
@@ -143,7 +153,7 @@ impl SynthesizerCore {
                 }
 
                 0x20 => {
-                    let effect_type = ((data << 8) | syx[7] as i32) as u16;
+                    let effect_type = ((data << 8) | byte_at(syx, 7) as i32) as u16;
                     self.xg_chorus_block.system.effect.set_type(effect_type);
                     spessa_synth_info(&format!("XG Chorus Type: {:x}", effect_type));
                 }
@@ -174,13 +184,13 @@ impl SynthesizerCore {
                 }
 
                 0x40 => {
-                    let effect_type = ((data << 8) | syx[7] as i32) as u16;
+                    let effect_type = ((data << 8) | byte_at(syx, 7) as i32) as u16;
                     self.xg_variation_block.system.effect.set_type(effect_type);
                     spessa_synth_info(&format!("XG Variation Type: {:x}", effect_type));
                 }
 
                 0x42 | 0x44 | 0x46 | 0x48 | 0x4a | 0x4c | 0x4e | 0x50 | 0x52 | 0x54 => {
-                    let value = (data << 7) | syx[7] as i32;
+                    let value = (data << 7) | byte_at(syx, 7) as i32;
                     // Bit shift by 1 because address increases by two
                     self.xg_variation_block
                         .system
@@ -214,7 +224,7 @@ impl SynthesizerCore {
                 }
 
                 0x5a => {
-                    self.xg_variation_block.insertion_mode = data == 0;
+                    self.xg_variation_block.set_insertion_mode(data == 0);
                     spessa_synth_info(&format!(
                         "XG Variation Connection: {}",
                         if data == 0 { "INSERTION" } else { "SYSTEM" }
@@ -222,7 +232,7 @@ impl SynthesizerCore {
                 }
 
                 0x5b => {
-                    self.xg_variation_block.part_number = data;
+                    self.xg_variation_block.set_part_number(data);
                     spessa_synth_info(&format!("XG Variation Part Number: {}", data));
                 }
 
@@ -252,7 +262,7 @@ impl SynthesizerCore {
 
             match a3 {
                 0x00 => {
-                    let effect_type = ((data << 8) | syx[7] as i32) as u16;
+                    let effect_type = ((data << 8) | byte_at(syx, 7) as i32) as u16;
                     insertion.effect.set_type(effect_type);
                     spessa_synth_info(&format!("XG Insertion {} Type: {:x}", a2, effect_type));
                 }
@@ -268,7 +278,7 @@ impl SynthesizerCore {
                 }
 
                 0x0c => {
-                    insertion.part_number = data;
+                    insertion.set_part_number(data);
                     spessa_synth_info(&format!("XG Insertion {} Part Number: {}", a2, data));
                 }
 
@@ -283,7 +293,7 @@ impl SynthesizerCore {
                 }
 
                 0x30 | 0x32 | 0x34 | 0x36 | 0x38 | 0x3a | 0x3c | 0x3e | 0x40 | 0x42 => {
-                    let value = (data << 7) | syx[7] as i32;
+                    let value = (data << 7) | byte_at(syx, 7) as i32;
                     // Bit shift by 1 because address increases by two
                     insertion.effect.set_parameter((a3 as i32 - 0x30) >> 1, value);
                     spessa_synth_info(&format!(

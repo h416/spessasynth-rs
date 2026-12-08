@@ -2,7 +2,6 @@ pub mod articulation;
 pub mod connection_block;
 pub mod connection_source;
 pub mod default_dls_modulators;
-pub mod dls_sample;
 pub mod dls_verifier;
 pub mod enums;
 #[allow(clippy::module_inception)]

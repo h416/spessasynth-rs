@@ -1,9 +1,9 @@
 //! Lo-Fi 1's quantizer: truncation, a DC offset, a sample and hold and the hardware's two-sample average.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/lofi_quantizer.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
-use super::delay_line::DelayLine;
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 
 #[derive(Clone, Copy)]
 struct Resolution {

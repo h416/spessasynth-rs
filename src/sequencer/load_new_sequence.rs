@@ -94,26 +94,22 @@ impl SpessaSynthSequencer {
         let duration_str = format_time(duration.ceil()).time;
         SpessaLog::info(&format!("Total song time: {}", duration_str));
 
+        // Only this song doesn't loop, the loop count stays for the next songs
+        self.loop_disabled = duration <= 0.2;
         self.call_event(SequencerEvent::SongChange(SongChangeEventData {
             song_index: self.song_index,
         }));
 
         if duration == 0.0 {
-            // The song is loaded, but there is nothing to play
+            // There is nothing to play, so the song ends on the next tick like any other
             // https://github.com/spessasus/SpessaSynth/issues/106
             SpessaLog::warn("This MIDI file has a duration of exactly 0 seconds.");
-            self.paused_time = Some(0.0);
-            self.is_finished = true;
-            return;
-        }
-
-        if duration <= 0.2 {
+        } else if self.loop_disabled {
             let short_str = format_time(duration.round()).time;
             SpessaLog::warn(&format!(
                 "Very short song: ({}). Disabling loop!",
                 short_str
             ));
-            self.loop_count = 0;
         }
 
         // Reset the time
@@ -223,7 +219,7 @@ mod tests {
         midi.duration = 0.0;
         midi.tracks.push(MidiTrack::new());
         seq.songs.push(midi);
-        seq.load_new_sequence(0);
+        seq.load_current_song();
         assert!(seq.is_finished);
         assert_eq!(seq.paused_time, Some(0.0));
     }

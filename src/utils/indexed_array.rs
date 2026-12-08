@@ -40,7 +40,8 @@ impl IndexedByteArray {
     /// Equivalent to: slice(start?, end?)
     pub fn slice(&self, start: usize, end: usize) -> Self {
         Self {
-            data: self.data[start..end].to_vec(),
+            // Like in TS, the range ends with the array
+            data: self.data[start.min(self.data.len())..end.max(start).min(self.data.len())].to_vec(),
             current_index: 0,
         }
     }

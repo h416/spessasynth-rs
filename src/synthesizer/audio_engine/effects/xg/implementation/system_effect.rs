@@ -22,6 +22,13 @@ static PAN_TABLES: LazyLock<([f32; 127], [f32; 127])> = LazyLock::new(|| {
     (left, right)
 });
 
+/// The gain of the return at 64. The MU2000's parts reach the blocks 3.5 dB over their dry signal, which makes up for the
+/// 3 dB the pan law takes at the center: a part sent at 127 through a THRU comes back as loud as its dry signal.
+const RETURN_GAIN: f64 = 1.5;
+
+/// The gain of a block's sends to the other blocks at 64 (-3 dB, the center of the return's pan law on the MU2000).
+const SEND_GAIN: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
 /// A snapshot of an XG system effect block.
 /// Equivalent to: interface XGSystemEffectBlockSnapshot
 /// (extends XGSystemEffectParameter, XGEffectBlockSnapshot)
@@ -81,7 +88,7 @@ impl DefaultXGSystemEffect {
         start_index: usize,
         sample_count: usize,
     ) {
-        let gain = self.r#return as f64 / 64.0;
+        let gain = (RETURN_GAIN * self.r#return as f64) / 64.0;
         let pan_index = (MAX_PAN.min(MIN_PAN.max(self.pan)) - MIN_PAN) as usize;
         let (table_left, table_right) = &*PAN_TABLES;
         let gain_left = table_left[pan_index] as f64 * gain;
@@ -93,6 +100,20 @@ impl DefaultXGSystemEffect {
                 (output_left[out_index] as f64 + self.effect.output_left[i] as f64 * gain_left) as f32;
             output_right[out_index] = (output_right[out_index] as f64
                 + self.effect.output_right[i] as f64 * gain_right) as f32;
+        }
+    }
+    /// Sends the wet output to another block. The MU2000 does this regardless of the return:
+    /// with the return at 0, the block it sends to still sounds.
+    /// `level` is the send level (0-127, 64 is -3 dB).
+    pub fn send_to_block(&self, input_left: &mut [f32], input_right: &mut [f32], level: i32, sample_count: usize) {
+        // Common scenario
+        if level == 0 {
+            return;
+        }
+        let gain = (SEND_GAIN * level as f64) / 64.0;
+        for i in 0..sample_count {
+            input_left[i] = (input_left[i] as f64 + self.effect.output_left[i] as f64 * gain) as f32;
+            input_right[i] = (input_right[i] as f64 + self.effect.output_right[i] as f64 * gain) as f32;
         }
     }
 }

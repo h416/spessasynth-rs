@@ -44,4 +44,4 @@ pub use soundbank::sound_bank_loader::load_sound_bank;
 pub use synthesizer::audio_engine::synth_constants::DEFAULT_SYNTH_MODE;
 pub use synthesizer::processor::SpessaSynthProcessor;
 pub use synthesizer::types::SynthProcessorOptions;
-pub use utils::{audio_to_wav, WaveLoopPoints, WaveMetadata, WaveWriteOptions};
+pub use utils::{audio_to_wav, WaveMetadata, WaveWriteOptions};

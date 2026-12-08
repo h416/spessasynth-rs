@@ -30,7 +30,7 @@ impl GSStereoChorusFlanger {
         flanger: bool,
     ) -> Self {
         Self {
-            md: GSStereoModulatedDelay::new(sample_rate, memory, 1, defaults, LIMITS),
+            md: GSStereoModulatedDelay::new(sample_rate, memory, 1, false, defaults, LIMITS),
             effect_type,
             flanger,
         }
@@ -80,7 +80,7 @@ impl GSEffect for GSStereoChorusFlanger {
             if p[0] == 0 {
                 delay.tone.set_gain(LINE_GAIN * (127.0 / 128.0));
             } else {
-                delay.tone.set_tone(p[0] == 2, cutoff(p[1]), LINE_GAIN);
+                delay.set_tone(p[0] == 2, cutoff(p[1]), LINE_GAIN);
             }
         }
         md.delay_r.set_phase(0, chorus_phase(p[6]));

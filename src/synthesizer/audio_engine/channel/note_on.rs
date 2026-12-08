@@ -296,8 +296,13 @@ impl SynthesizerCore {
         // -----------------------------------------------------------------------
         // Assign and configure a voice slot for each cached voice
         // -----------------------------------------------------------------------
-        let num_cached = cached_voices.len();
-        for (_ci, cached) in cached_voices.iter().enumerate() {
+        let mut started = 0;
+        for cached in cached_voices.iter() {
+            // A sample that is played as silence starts no voice, its zone only ended its exclusive class above
+            let Some(sample_data) = &cached.sample_data else {
+                continue;
+            };
+            started += 1;
             // Assign a free voice slot (returns index, not reference)
             let voice_idx = self.assign_voice_idx();
 
@@ -343,7 +348,7 @@ impl SynthesizerCore {
             // Set sample data on the active oscillator
             let osc_idx = self.voices[voice_idx].oscillator_type as usize;
             self.voices[voice_idx].oscillators[osc_idx].sample_data =
-                Some(cached.sample_data.clone());
+                Some(sample_data.clone());
             self.voices[voice_idx].oscillators[osc_idx].playback_step = cached.playback_step;
 
             self.voices[voice_idx].modulators = cached.modulators.clone();
@@ -521,7 +526,7 @@ impl SynthesizerCore {
         // -----------------------------------------------------------------------
         // Update voice count and fire events
         // -----------------------------------------------------------------------
-        self.midi_channels[channel].voice_count += num_cached as u32;
+        self.midi_channels[channel].voice_count += started;
 
         let enable = self.system_parameters.events_enabled;
         if let Some(ev) = self.midi_channels[channel].build_channel_property_event(enable) {
@@ -546,7 +551,7 @@ impl SynthesizerCore {
         velocity: u8,
     ) -> Option<(Vec<VoiceParameters>, usize)> {
         let set = &self.sound_bank_manager.user_drum_sets[drum_set];
-        let binding = &set.key_params[midi_note as usize];
+        let binding = set.active_param(midi_note as usize);
         // TS: soundBankManager.systemGetter = () => this.midiParameters.system
         let system = self.midi_parameters.system;
         let resolve = |patch| {
@@ -641,45 +646,18 @@ impl SynthesizerCore {
         // Build CachedVoice list
         let mut voices = crate::synthesizer::types::CachedVoiceList::new();
         for vp in voice_params {
-            let (audio_data, original_key, loop_start, loop_end, sr_hz, pc_cents) = {
-                let bank = &self.sound_bank_manager.sound_bank_list[bank_idx].sound_bank;
-                let sample = match bank.samples.get(vp.sample_idx) {
-                    Some(s) => s,
-                    None => {
-                        crate::utils::loggin::spessa_synth_warn(&format!(
-                            "note_on: invalid sample index {}",
-                            vp.sample_idx
-                        ));
-                        continue;
-                    }
-                };
-                match &sample.audio_data {
-                    Some(data) => (
-                        data.clone(),
-                        sample.original_key as i16,
-                        sample.loop_start,
-                        sample.loop_end,
-                        sample.sample_rate as f64,
-                        sample.pitch_correction as f64,
-                    ),
-                    None => {
-                        crate::utils::loggin::spessa_synth_warn(&format!(
-                            "Discarding invalid sample: {}",
-                            sample.name
-                        ));
-                        continue;
-                    }
-                }
+            let bank = &self.sound_bank_manager.sound_bank_list[bank_idx].sound_bank;
+            let Some(sample) = bank.samples.get(vp.sample_idx) else {
+                crate::utils::loggin::spessa_synth_warn(&format!(
+                    "note_on: invalid sample index {}",
+                    vp.sample_idx
+                ));
+                continue;
             };
 
             let cv = crate::synthesizer::audio_engine::voice::voice_cache::CachedVoice::from_bank_params(
                 vp,
-                audio_data,
-                original_key,
-                loop_start,
-                loop_end,
-                sr_hz,
-                pc_cents,
+                sample,
                 midi_note,
                 velocity,
                 self.sample_rate,

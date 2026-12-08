@@ -5,6 +5,7 @@
 use crate::soundbank::basic_soundbank::generator_types::generator_types as gt;
 use crate::soundbank::basic_soundbank::generator_types::{GENERATORS_AMOUNT, GeneratorType, PRE_VOICE_GENERATORS};
 pub use crate::soundbank::basic_soundbank::modulator::Modulator;
+use crate::soundbank::basic_soundbank::basic_sample::BasicSample as BankSample;
 use crate::soundbank::types::VoiceParameters as BankVoiceParameters;
 
 /// Generators whose modulators are ignored (SFe 4.0, section 7.1).
@@ -47,12 +48,15 @@ pub struct BasicSample {
     pub audio_data: Vec<f32>,
 }
 
-impl BasicSample {
-    /// Returns a clone of the audio data.
-    /// Equivalent to: sample.getAudioData()
-    pub fn get_audio_data(&self) -> Vec<f32> {
-        self.audio_data.clone()
-    }
+/// The sample data a voice plays.
+/// A sample with a rate of 0, with data that can't be decoded or without data is played as silence.
+/// It starts no voice, but its zone still ends the other voices of its exclusive class in note on (SFe 4.0, section 6.3).
+/// SFe leaves samples with less than 2 points to the synthesizer, and core treats them the same way
+/// Equivalent to: if (sample.sampleRate > 0 && sample.sampleLength >= 2) this.sampleData = sample.getPlayableAudio();
+fn playable_audio(sample_rate: f64, audio_data: Option<&Vec<f32>>) -> Option<Vec<f32>> {
+    audio_data
+        .filter(|data| sample_rate > 0.0 && data.len() >= 2)
+        .cloned()
 }
 
 /// Input parameters for creating a CachedVoice.
@@ -71,8 +75,8 @@ pub struct VoiceParameters {
 /// Equivalent to: CachedVoice
 #[derive(Clone)]
 pub struct CachedVoice {
-    /// Sample data of this voice.
-    pub sample_data: Vec<f32>,
+    /// Sample data of this voice. None if the sample is played as silence, which starts no voice.
+    pub sample_data: Option<Vec<f32>>,
     /// The unmodulated (copied to) generators of the voice.
     pub generators: Vec<i16>,
     /// The voice's modulators.
@@ -134,7 +138,7 @@ impl CachedVoice {
         // Offsets are calculated at note on time (to allow for modulation of them).
         let loop_start = sample.loop_start;
         let loop_end = sample.loop_end;
-        let sample_data = sample.get_audio_data();
+        let sample_data = playable_audio(sample.sample_rate, Some(&sample.audio_data));
         let playback_step =
             (sample.sample_rate / sample_rate) * (2.0_f64).powf(sample.pitch_correction / 1200.0); // Cent tuning
         // SampleModes is read at note on, after the modulators
@@ -167,25 +171,15 @@ impl CachedVoice {
     ///
     /// # Parameters
     /// - `vp`: Voice parameters from `BasicPreset::get_voice_parameters`
-    /// - `audio_data`: Pre-decoded PCM audio data for the sample
-    /// - `original_key`: Sample's original MIDI key
-    /// - `loop_start`, `loop_end`: Sample loop points
-    /// - `sample_rate_hz`: Sample rate of the audio data
-    /// - `pitch_correction_cents`: Pitch correction from the sample header
+    /// - `sample`: The sample of the bank, already decoded
     /// - `midi_note`: MIDI note number for this note-on
     /// - `velocity`: Note velocity (0-127)
     /// - `playback_rate_hz`: Synthesizer's output sample rate
     ///
     /// Equivalent to: new CachedVoice(voiceParams, midiNote, velocity, sampleRate)
-    #[allow(clippy::too_many_arguments)]
     pub fn from_bank_params(
         vp: BankVoiceParameters,
-        audio_data: Vec<f32>,
-        original_key: i16,
-        loop_start: u32,
-        loop_end: u32,
-        sample_rate_hz: f64,
-        pitch_correction_cents: f64,
+        sample: &BankSample,
         midi_note: u8,
         velocity: u8,
         playback_rate_hz: f64,
@@ -196,7 +190,7 @@ impl CachedVoice {
         let root_key = if generators[gt::OVERRIDING_ROOT_KEY as usize] > -1 {
             generators[gt::OVERRIDING_ROOT_KEY as usize]
         } else {
-            original_key
+            sample.original_key as i16
         };
 
         // Key override
@@ -215,11 +209,11 @@ impl CachedVoice {
 
         let exclusive_class = generators[gt::EXCLUSIVE_CLASS as usize];
         // SampleModes is read at note on, after the modulators
-        let playback_step = (sample_rate_hz / playback_rate_hz)
-            * (2.0_f64).powf(pitch_correction_cents / 1200.0);
+        let playback_step = (sample.sample_rate as f64 / playback_rate_hz)
+            * (2.0_f64).powf(sample.pitch_correction as f64 / 1200.0);
 
         Self {
-            sample_data: audio_data,
+            sample_data: playable_audio(sample.sample_rate as f64, sample.audio_data.as_ref()),
             generators: vp.generators.to_vec(),
             // Modulators on the generators that are not plain values are ignored (SFe 4.0, section 7.1)
             modulators: modulated_only(vp.modulators),
@@ -227,8 +221,8 @@ impl CachedVoice {
             target_key,
             velocity: effective_velocity,
             root_key,
-            loop_start,
-            loop_end,
+            loop_start: sample.loop_start,
+            loop_end: sample.loop_end,
             playback_step,
         }
     }
@@ -441,7 +435,15 @@ mod tests {
         };
         let vp = default_voice_params(sample);
         let cv = CachedVoice::new(vp, 60, 100, 44_100.0);
-        assert_eq!(cv.sample_data, audio_data);
+        assert_eq!(cv.sample_data, Some(audio_data));
+    }
+
+    #[test]
+    fn test_silent_samples_have_no_data() {
+        assert!(playable_audio(44_100.0, None).is_none());
+        assert!(playable_audio(44_100.0, Some(&vec![0.0])).is_none());
+        assert!(playable_audio(0.0, Some(&vec![0.0; 2])).is_none());
+        assert!(playable_audio(44_100.0, Some(&vec![0.0; 2])).is_some());
     }
 
     // --- generators and modulators ownership ---

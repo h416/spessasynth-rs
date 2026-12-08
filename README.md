@@ -1,7 +1,7 @@
 # spessasynth-rs
 
 A Rust port of [SpessaSynth](https://github.com/spessasus/SpessaSynth).
-Offline WAV rendering from MIDI files with SoundFont2 (.sf2), SF-Enhanced (.sfe) or DLS sound banks.
+Offline WAV rendering from MIDI files with SoundFont2 (.sf2), SFe 4 (.sfe) or DLS sound banks.
 
 ## Quick start
 
@@ -16,17 +16,17 @@ cargo run --release --example midi_to_wav -- GeneralUser-GS.sf2 J-cycle.mid J-cy
 
 ## Differences from the original
 
-This is a partial port of [spessasynth_core v4.4.15](https://github.com/spessasus/spessasynth_core/releases/tag/v4.4.15),
+This is a partial port of [spessasynth_core v4.4.16](https://github.com/spessasus/spessasynth_core/releases/tag/v4.4.16),
 ported file-by-file and function-by-function. The following limitations apply:
 
 - **MIDI to WAV offline rendering only** — real-time playback and other features are not included
-- **No SoundFont3 (SF3 / Vorbis) support** — only uncompressed SoundFont2 / SF-Enhanced (.sf2 / .sfe) and DLS are supported
+- **No SoundFont3 (SF3 / Vorbis) support** — only uncompressed SoundFont2 / SFe 4 (.sf2 / .sfe) and DLS are supported
 - **No XMF support**
 - **No tracker module (MOD / XM / S3M) support**
 
 ## Accuracy
 
-The renderer is verified against the upstream TypeScript spessasynth_core v4.4.15. Rendering the
+The renderer is verified against the upstream TypeScript spessasynth_core v4.4.16. Rendering the
 same MIDI + SoundFont at 48000 Hz and 44100 Hz, every output sample matches the reference within
 **±1 (16-bit)** across the test corpus, including the GS and XG (reverb, chorus, variation, insertion and
 GS equalizer) effects — i.e. bit-accurate up to the last-place rounding difference inherent to
@@ -104,7 +104,7 @@ fn main() {
 
 ## Credits
 
-- [SpessaSynth](https://github.com/spessasus/SpessaSynth) by spessasus - Original TypeScript implementation (spessasynth_core v4.4.15)
+- [SpessaSynth](https://github.com/spessasus/SpessaSynth) by spessasus - Original TypeScript implementation (spessasynth_core v4.4.16)
 - Rust port by h416
 - Ported with the assistance of [Claude Code](https://claude.ai/code)
 

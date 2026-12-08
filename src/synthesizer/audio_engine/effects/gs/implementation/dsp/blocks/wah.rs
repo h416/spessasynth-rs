@@ -5,9 +5,9 @@ use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware
 use std::f64::consts::PI;
 use std::sync::LazyLock;
 
-use super::biquad::Biquad;
-use super::first_order_filter::FirstOrderFilter;
-use super::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 
 /// The side chain high passes: the hardware's 32 kHz one-poles (pole 53/128, gain 91/128), a corner of 4 kHz.
 static SIDE_CHAIN_HZ: LazyLock<f64> =
@@ -30,7 +30,7 @@ const SMOOTHER: f64 = 255.0 / 256.0;
 /// On the hardware it is a Chamberlin state variable filter at 32 kHz. Here that 32 kHz filter is turned into its
 /// analog prototype (the inverse bilinear transform) and designed again at the host rate around its pole frequency.
 pub struct Wah {
-    filter: Biquad,
+    filter: SvfSection,
     lfo: Lfo,
     side_chain1: FirstOrderFilter,
     side_chain2: FirstOrderFilter,
@@ -64,7 +64,7 @@ impl Wah {
         // The per sample factors of the 32 kHz hardware, moved to the host rate
         let attack = ATTACK.powf(scale);
         Self {
-            filter: Biquad::new(sample_rate),
+            filter: SvfSection::new(sample_rate),
             lfo: Lfo::new(sample_rate),
             side_chain1,
             side_chain2,
@@ -218,8 +218,12 @@ impl Wah {
             let mut low = (w32 * w32 + 0.25 * width * width).sqrt() - 0.5 * width;
             let mut high = low + width;
             if self.scale != 1.0 {
-                low = self.filter.prewarp((HARDWARE_RATE / PI) * low.atan());
-                high = self.filter.prewarp((HARDWARE_RATE / PI) * high.atan());
+                let low_hz = (HARDWARE_RATE / PI) * low.atan();
+                let high_hz = (HARDWARE_RATE / PI) * high.atan();
+                low = self.filter.prewarp(low_hz);
+                // At a low rate the clamp of `prewarp` can put both edges at 0.49 fs, a band with no damping
+                // Prewarping only spreads edges apart, so keeping their ratio in Hz changes nothing below the clamp
+                high = self.filter.prewarp(high_hz).max((low * high_hz) / low_hz);
             }
             let band = high - low;
             self.filter.set_analog(0.0, (127.0 / 64.0) * band, 0.0, 1.0, band, low * high);

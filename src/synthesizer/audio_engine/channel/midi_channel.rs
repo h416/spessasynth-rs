@@ -68,15 +68,12 @@ pub struct ChannelVibrato {
 pub struct DrumLocks {
     /// Equivalent to: systemParameters.drumLock
     pub drum: bool,
-    /// Equivalent to: systemParameters.userDrumLock
-    pub user_drum: bool,
 }
 
 impl DrumLocks {
     pub fn of(sys: &GlobalSystemParameter) -> Self {
         Self {
             drum: sys.drum_lock,
-            user_drum: sys.user_drum_lock,
         }
     }
 }

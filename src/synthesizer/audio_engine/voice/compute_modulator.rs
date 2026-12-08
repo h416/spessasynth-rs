@@ -157,8 +157,7 @@ fn effective_base(gens: &[i16], offsets: &[i16], i: usize, offsets_enabled: bool
 }
 
 /// The final value of a generator after its modulators.
-/// sampleModes is truncated toward zero and any value other than 0 to 4 means 0 (SFe 4.0, section 7.1),
-/// every other generator saturates at its limits.
+/// sampleModes is truncated toward zero and any value other than 0 to 4 means 0 (SFe 4.0, section 7.1).
 /// The result is stored in an Int16Array, which truncates toward zero.
 /// Equivalent to: finalGeneratorValue(generator, sum)
 fn final_generator_value(generator: usize, sum: f64) -> i16 {
@@ -167,8 +166,12 @@ fn final_generator_value(generator: usize, sum: f64) -> i16 {
         return if (0.0..=4.0).contains(&mode) { mode as i16 } else { 0 };
     }
     let value = match GENERATOR_LIMITS.get(generator) {
-        Some(Some(limit)) => (limit.max as f64).min((limit.min as f64).max(sum)),
-        // Unused generator, only prevent the overflow
+        // InitialFilterFc is left unclamped since only the final cutoff is limited
+        // (SFe 4.0, section 8.1.2)
+        Some(Some(limit)) if generator != generator_types::INITIAL_FILTER_FC as usize => {
+            (limit.max as f64).min((limit.min as f64).max(sum))
+        }
+        // Unused generator or initialFilterFc, only prevent the overflow
         _ => 32_767f64.min((-32_768f64).max(sum)),
     };
     // `as` truncates toward zero like the Int16Array store

@@ -361,7 +361,6 @@ mod tests {
     use crate::soundbank::basic_soundbank::basic_instrument_zone::BasicInstrumentZone;
     use crate::soundbank::basic_soundbank::basic_sample::BasicSample;
     use crate::soundbank::basic_soundbank::generator_types::generator_types as gt;
-    use crate::soundbank::downloadable_sounds::dls_sample::w_format_tag;
     use crate::soundbank::downloadable_sounds::sample::DownloadableSoundsSample;
     use crate::soundbank::downloadable_sounds::wave_link::WaveLink;
     use crate::soundbank::downloadable_sounds::wave_sample::WaveSample;
@@ -394,7 +393,7 @@ mod tests {
 
     /// Creates a minimal DownloadableSoundsSample (silent, 4 bytes of PCM).
     fn make_dls_sample() -> DownloadableSoundsSample {
-        DownloadableSoundsSample::new(w_format_tag::PCM, 2, 44_100, vec![0u8; 4])
+        DownloadableSoundsSample::from_sf_sample(&mut BasicSample::empty())
     }
 
     /// Builds the raw bytes for a minimal rgnh sub-chunk body (without RIFF header/size).

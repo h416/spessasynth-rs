@@ -1,8 +1,9 @@
 //! Bass Multi's amp simulator: a high pass, a resonant high pass and a resonant low pass.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/bass_amp_simulator.ts
 
-use super::first_order_filter::FirstOrderFilter;
-use super::state_variable_filter::StateVariableFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::state_variable_filter::StateVariableFilter;
 
 /// Equivalent to: interface BassAmpModel
 struct BassAmpModel {
@@ -53,8 +54,8 @@ impl BassAmpSimulator {
     pub fn new(sample_rate: f64) -> Self {
         Self {
             high_pass: FirstOrderFilter::new(sample_rate),
-            resonant_high_pass: StateVariableFilter::new(sample_rate),
-            low_pass: StateVariableFilter::new(sample_rate),
+            resonant_high_pass: StateVariableFilter::new(sample_rate, HARDWARE_RATE),
+            low_pass: StateVariableFilter::new(sample_rate, HARDWARE_RATE),
             gain: 0.0,
         }
     }

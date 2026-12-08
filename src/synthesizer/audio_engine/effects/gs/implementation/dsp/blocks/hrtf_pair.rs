@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/hrtf_pair.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
 
 /// One direction of the 3D model: the near ear `N = a x + b2 N[62.5 us] + b4 N[125 us]` and the far ear
 /// `F = f F[31.25 us] + g N[d1] + h N[d2]`, the near signal delayed by two taps through a one-pole (the time and the

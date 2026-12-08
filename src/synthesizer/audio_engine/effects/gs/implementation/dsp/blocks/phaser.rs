@@ -1,9 +1,9 @@
 //! The phaser: per channel a resonance feedback, a DC blocker and eight first order all-pass sections.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/phaser.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
-use super::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::{FirstOrderFilter, allpass_coefficient};
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::resonance_gain;
 
 /// The all-pass pole at 32 kHz per Manual value, over 8192 (x 0.45). The Man column of the conversion table is only a
@@ -115,9 +115,8 @@ impl Phaser {
     #[inline]
     pub fn step(&mut self) {
         let pole = self.manual + self.sweep * self.depth * self.lfo.process().abs();
-        // A section delays low frequencies by 1 / (fs t) seconds, so t scales with the rate
-        let t = ((1.0 - pole) / (1.0 + pole)) * self.scale;
-        self.coefficient = (t - 1.0) / (t + 1.0);
+        // The sections here are (a + z^-1) / (1 + a z^-1), the negated coefficient of `allpass_coefficient`
+        self.coefficient = -allpass_coefficient(1.0 - pole, self.scale);
     }
 
     /// Runs one sample through a chain and returns the chain output.

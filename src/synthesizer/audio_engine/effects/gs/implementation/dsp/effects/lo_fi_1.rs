@@ -1,14 +1,14 @@
 //! Lo-Fi 1 (`01 72`): compressor, low pass, quantizer, high pass and dip, mixed with the dry input.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/lo_fi_1.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
 use std::sync::LazyLock;
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::biquad::Biquad;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::dynamics::{Compressor, detector_gain, recovery_rate};
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lofi_quantizer::LoFiQuantizer;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_pan::MonoPan;
@@ -65,7 +65,7 @@ pub struct GSLoFi1 {
     low_pass: FirstOrderFilter,
     quantizer: LoFiQuantizer,
     high_pass: FirstOrderFilter,
-    dip: Biquad,
+    dip: SvfSection,
     shelves: ShelfEq,
     pan: MonoPan,
     dry_line: DelayLine,
@@ -93,7 +93,7 @@ impl GSLoFi1 {
             low_pass: FirstOrderFilter::new(sample_rate),
             quantizer,
             high_pass: FirstOrderFilter::new(sample_rate),
-            dip: Biquad::new(sample_rate),
+            dip: SvfSection::new(sample_rate),
             shelves: ShelfEq::new(sample_rate),
             pan: MonoPan::new(sample_rate),
             dry_line,

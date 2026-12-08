@@ -3,7 +3,8 @@
 
 use super::prelude::*;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::drive::{Drive, HUMANIZER_DRIVE};
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::DC_BLOCKER_HZ;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::formant_filter::FormantFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_pan::MonoPan;

@@ -11,11 +11,25 @@ use crate::sequencer::types::{MetaEventEventData, SequencerEvent};
 use crate::utils::byte_functions::big_endian::read_big_endian;
 use crate::utils::loggin::SpessaLog;
 
+/// If a message is a file's F5 port select (also written as a SysEx escape). It is for live input,
+/// the file already has its ports (the MIDI Port meta event): the synth would ignore it with a log on every seek.
+/// Equivalent to: isFilePortSelect(event)
+fn is_file_port_select(event: &MidiMessage) -> bool {
+    (event.status_byte == midi_message_types::SYSTEM_EXCLUSIVE && event.data.first() == Some(&0xf5))
+        || (event.status_byte == midi_message_types::SYSTEM_EXCLUSIVE_ESCAPE
+            && event.data.starts_with(&[0xf0, 0xf5]))
+}
+
 impl SpessaSynthSequencer {
     /// Processes a MIDI event.
     /// The event must be cloned before calling to avoid borrow conflicts.
     /// Equivalent to: processEventInternal(event, trackIndex)
     pub(crate) fn process_event(&mut self, event: MidiMessage, track_index: usize) {
+        // Seeking goes through here too
+        if is_file_port_select(&event) {
+            return;
+        }
+
         let song_idx = match self.current_song_index {
             Some(i) => i,
             None => return,

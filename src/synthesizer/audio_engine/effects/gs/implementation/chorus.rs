@@ -1,8 +1,8 @@
 //! The default GS chorus implementation, modeled on the chorus of the Sound Canvas.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/chorus.ts
 
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay_line::DelayLine;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::send_input::{
     GAIN_SCALE, LEVEL_UNITY, SendInput,
 };

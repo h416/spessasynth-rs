@@ -43,7 +43,7 @@ use crate::utils::loggin::SpessaLog;
 impl SynthesizerCore {
     /// The channels a channel message addressed to `channel` goes to.
     /// With custom channel numbers, every channel whose rxChannel matches receives it;
-    /// otherwise the selected port's channel does.
+    /// otherwise the channel itself does.
     /// Equivalent to the routing at the top of the public SpessaSynthProcessor
     /// noteOn / noteOff / controllerChange / ... methods.
     pub(crate) fn routed_channels(&self, channel: usize) -> Vec<usize> {
@@ -52,8 +52,7 @@ impl SynthesizerCore {
                 .filter(|&i| self.midi_channels[i].midi_parameters.rx_channel == channel as i32)
                 .collect();
         }
-        let ch = channel + self.port_select_channel_offset;
-        if ch < self.midi_channels.len() { vec![ch] } else { Vec::new() }
+        if channel < self.midi_channels.len() { vec![channel] } else { Vec::new() }
     }
 
     /// Sends note-off to a channel, dispatching events.
@@ -171,19 +170,22 @@ impl SynthesizerCore {
 
     /// Executes a system exclusive message.
     /// Dispatches to the appropriate handler based on the manufacturer byte.
-    /// Equivalent to: systemExclusiveInternal(syx, channelOffset)
+    /// An F5 port select does nothing here, it only works on live input (`process_message`).
+    /// Equivalent to: systemExclusive(syx, channelOffset)
     pub fn system_exclusive(&mut self, syx: &[u8], channel_offset: usize) {
         use crate::utils::other::array_to_hex_string;
 
         if syx.is_empty() {
             return;
         }
-        let channel_offset = channel_offset + self.port_select_channel_offset;
         let manufacturer = syx[0];
-        // Ensure that the device ID matches (F5 has the port number there instead)
-        if manufacturer != 0xf5
-            // The device ID can be set to "all" which it is by default
-            && self.system_parameters.device_id != -1
+        if manufacturer == 0xf5 {
+            SpessaLog::info("Port select ignored, it only works on live input (process_message).");
+            return;
+        }
+        // Ensure that the device ID matches
+        // The device ID can be set to "all" which it is by default
+        if self.system_parameters.device_id != -1
             && syx.get(1) != Some(&0x7f) // 0x7f means broadcast, i.e. all MIDI devices
             && Some(self.system_parameters.device_id) != syx.get(1).map(|&b| b as i32)
         {
@@ -204,25 +206,6 @@ impl SynthesizerCore {
             0x43 => {
                 self.handle_xg(syx, channel_offset);
             }
-            // Port select (Falcosoft MIDI Player)
-            // https://www.vogons.org/viewtopic.php?p=1404746#p1404746
-            0xf5 => {
-                if syx.len() < 2 {
-                    return;
-                }
-                // Ports are 1-based, treat 0 as the first port
-                self.port_select_channel_offset = (syx[1] as usize).max(1).saturating_sub(1) * 16;
-                // Create new port if needed
-                while self.midi_channels.len() <= self.port_select_channel_offset {
-                    SpessaLog::info(&format!(
-                        "Port select, channel offset {}. Creating a new port!",
-                        self.port_select_channel_offset
-                    ));
-                    for _ in 0..16 {
-                        self.create_midi_channel(true);
-                    }
-                }
-            }
             _ => {
                 SpessaLog::info(&format!(
                     "Unrecognized SysEx: {} (unknown manufacturer)",
@@ -233,6 +216,8 @@ impl SynthesizerCore {
     }
 
     /// Processes a raw MIDI message.
+    /// This is the live input: it follows the F5 port select, which adds its offset to every later message.
+    /// A queued message uses the port select active when it plays.
     /// If options.time > current_time, the dispatch is scheduled for later;
     /// otherwise it executes immediately.
     /// Equivalent to: processMessage(message, channelOffset, options)
@@ -262,6 +247,28 @@ impl SynthesizerCore {
             return;
         }
         let status_byte = message[0];
+        // Port select (Falcosoft MIDI Player), F0 F5 pp F7 with a 1-based port
+        // https://www.vogons.org/viewtopic.php?p=1404746#p1404746
+        if status_byte == midi_message_types::SYSTEM_EXCLUSIVE && message.get(1) == Some(&0xf5) {
+            let Some(&pp) = message.get(2).filter(|&&pp| pp <= 0x7f) else {
+                SpessaLog::info("Invalid port select ignored.");
+                return;
+            };
+            // 00 is treated as the first port
+            self.port_select_channel_offset = (pp as usize).saturating_sub(1) * 16;
+            let needed = self.port_select_channel_offset + 16;
+            if self.midi_channels.len() < needed {
+                SpessaLog::info(&format!(
+                    "Port select, channel offset {}. Creating a new port!",
+                    self.port_select_channel_offset
+                ));
+                while self.midi_channels.len() < needed {
+                    self.create_midi_channel(true);
+                }
+            }
+            return;
+        }
+        let channel_offset = channel_offset + self.port_select_channel_offset;
         let status = status_byte & 0xF0;
 
         if (0x80..=0xE0).contains(&status) {

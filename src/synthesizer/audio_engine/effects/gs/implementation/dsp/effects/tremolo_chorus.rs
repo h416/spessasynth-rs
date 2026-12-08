@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/tremolo_chorus.ts
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::stereo_output::StereoOutput;
@@ -44,12 +44,12 @@ pub struct GSTremoloChorus {
 impl GSTremoloChorus {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, &[], &[]);
-        let mut line1 = ModulatedDelay::new(sample_rate, memory, 2, 100.0 + SWING_MS);
+        let mut line1 = ModulatedDelay::new(sample_rate, memory, 2, 100.0 + SWING_MS, false);
         line1.set_phase(1, 180.0);
-        let mut line2 = ModulatedDelay::new(sample_rate, memory, 1, SWING_MS);
+        let mut line2 = ModulatedDelay::new(sample_rate, memory, 1, SWING_MS, false);
         line2.set_dc_blocker(false);
         line2.set_phase(0, 90.0);
-        let mut line3 = ModulatedDelay::new(sample_rate, memory, 1, SWING_MS);
+        let mut line3 = ModulatedDelay::new(sample_rate, memory, 1, SWING_MS, false);
         line3.set_dc_blocker(false);
         line3.set_phase(0, 270.0);
         let mut effect = Self {

@@ -1,7 +1,7 @@
 //! Every clean EFX type: Thru and the 64 SC-88Pro types.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effect_list.ts
 
-use super::blocks::delay_memory::DelayMemory;
+use crate::synthesizer::audio_engine::effects::dsp::delay_memory::DelayMemory;
 use super::effects::auto_pan::GSAutoPan;
 use super::effects::auto_wah::GSAutoWah;
 use super::effects::bass_multi::GSBassMulti;

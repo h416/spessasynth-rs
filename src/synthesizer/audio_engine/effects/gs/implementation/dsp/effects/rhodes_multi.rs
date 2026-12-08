@@ -4,8 +4,9 @@
 use super::guitar_multi::{GSMulti, MultiPhaser};
 use super::prelude::*;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::enhancer::Enhancer;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::DC_BLOCKER_HZ;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::tremolo::Tremolo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::{SWING_MS, cutoff, feedback_gain, modulation_depth, pre_delay, rate2};
@@ -51,7 +52,7 @@ pub struct GSRhodesMulti {
 impl GSRhodesMulti {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, LIMITS, &[]);
-        let chorus = ModulatedDelay::new(sample_rate, memory, 2, 101.0 + SWING_MS);
+        let chorus = ModulatedDelay::new(sample_rate, memory, 2, 101.0 + SWING_MS, false);
         let mut dc_blocker_l = FirstOrderFilter::new(sample_rate);
         dc_blocker_l.set_high_pass(DC_BLOCKER_HZ, 1.0);
         let mut dc_blocker_r = FirstOrderFilter::new(sample_rate);
@@ -148,7 +149,7 @@ impl GSEffect for GSRhodesMulti {
         if p[8] >= 120 {
             chorus.tone.set_gain(127.0 / 128.0);
         } else {
-            chorus.tone.set_tone(false, cutoff(p[8]), 1.0);
+            chorus.set_tone(false, cutoff(p[8]), 1.0);
         }
         self.lfo.set_rate(rate2(p[10]));
         self.chorus_wet = level_gain(p[13]);

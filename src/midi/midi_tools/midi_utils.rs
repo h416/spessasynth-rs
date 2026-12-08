@@ -14,6 +14,7 @@ use crate::midi::enums::{
     registered_parameter_types,
 };
 use crate::midi::midi_message::MidiMessage;
+use crate::midi::midi_tools::sysex_data::is_whole_parameter_message;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AnalyzedMidiMessage
@@ -322,8 +323,12 @@ impl MidiUtils {
     }
 
     fn analyze_xg(syx: &[u8]) -> Vec<AnalyzedMidiMessage> {
-        // Ensure XG
-        if syx[2] != 0x4c || syx.len() < 7 {
+        // Ensure XG, and skip requests (2n and 3n) and cut off messages like the synthesizer does
+        if syx[2] != 0x4c
+            || syx[1] >> 4 == 2
+            || syx[1] >> 4 == 3
+            || !is_whole_parameter_message(syx, 3)
+        {
             return vec![AnalyzedMidiMessage::Other];
         }
         let a1 = syx[3]; // Address 1
@@ -501,11 +506,12 @@ impl MidiUtils {
     }
 
     fn analyze_gs(syx: &[u8]) -> Vec<AnalyzedMidiMessage> {
-        if syx.len() < 10
-            // Model ID (GS)
-            || syx[2] != 0x42
+        // Model ID (GS)
+        if syx[2] != 0x42
             // 0x12: DT1 (Device Transmit)
-            || syx[3] != 0x12
+            || syx.get(3) != Some(&0x12)
+            // A cut off message, skipped like the synthesizer does
+            || !is_whole_parameter_message(syx, 4)
         {
             return vec![AnalyzedMidiMessage::Other]; // Something else
         }

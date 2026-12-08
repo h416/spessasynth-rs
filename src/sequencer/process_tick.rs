@@ -39,7 +39,7 @@ impl SpessaSynthSequencer {
             let loop_end = self.songs[song_idx].midi_loop.end;
             let loop_start = self.songs[song_idx].midi_loop.start;
             let loop_type = self.songs[song_idx].midi_loop.loop_type;
-            if self.loop_count > 0 && loop_end <= event_ticks {
+            if self.loop_count > 0 && !self.loop_disabled && loop_end <= event_ticks {
                 if self.loop_count != u32::MAX {
                     self.loop_count -= 1;
                     self.call_event(SequencerEvent::LoopCountChange(

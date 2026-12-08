@@ -1,13 +1,14 @@
 //! The Gate Reverb: a diffuser into a line that twelve taps per side read, spread over the gate time.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/gate_reverb.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
 use std::sync::LazyLock;
 
-use super::crossfade::Crossfade;
-use super::delay_line::DelayLine;
-use super::delay_memory::DelayMemory;
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::faded_read::FadedRead;
+use crate::synthesizer::audio_engine::effects::dsp::fixed_read::FixedRead;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::delay_memory::DelayMemory;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
 
 /// The diffuser's allpasses in 32 kHz samples (the Reverb's Stage lengths, all four allpasses here).
@@ -58,18 +59,12 @@ pub struct GateReverb {
     pub right: f64,
     dc_blocker: FirstOrderFilter,
     diffuser: Vec<DelayLine>,
+    diffuser_reads: Vec<FixedRead>,
     line: DelayLine,
+    /// The twelve left taps, then the twelve right ones.
+    reads: Vec<FadedRead>,
     /// One 32 kHz sample in host samples.
     step: f64,
-    /// The tap delays in host samples: the ones read, the ones set, and the ones read before them while a change
-    /// crossfades.
-    delays_left: [f64; 12],
-    delays_right: [f64; 12],
-    targets_left: [f64; 12],
-    targets_right: [f64; 12],
-    previous_left: [f64; 12],
-    previous_right: [f64; 12],
-    fade: Crossfade,
     pattern: usize,
     pre_delay: f64,
     gate_time: f64,
@@ -81,21 +76,25 @@ impl GateReverb {
         let mut dc_blocker = FirstOrderFilter::new(sample_rate);
         dc_blocker.set_high_pass(DC_BLOCKER_HZ, 1.0);
         let diffuser = DIFFUSER.iter().map(|&n| memory.line((n * step).ceil())).collect();
+        // Read before the write, so one host sample less
+        let diffuser_reads = DIFFUSER
+            .iter()
+            .map(|&n| {
+                let mut read = FixedRead::new(false);
+                read.set(n * step - 1.0);
+                read
+            })
+            .collect();
         let line = memory.line((LONGEST * step).ceil());
         Self {
             left: 0.0,
             right: 0.0,
             dc_blocker,
             diffuser,
+            diffuser_reads,
             line,
+            reads: vec![FadedRead::new(sample_rate, true); 24],
             step,
-            delays_left: [0.0; 12],
-            delays_right: [0.0; 12],
-            targets_left: [0.0; 12],
-            targets_right: [0.0; 12],
-            previous_left: [0.0; 12],
-            previous_right: [0.0; 12],
-            fade: Crossfade::new(sample_rate),
             pattern: 0,
             pre_delay: 0.0,
             gate_time: 0.0,
@@ -109,36 +108,23 @@ impl GateReverb {
 
     /// `ms` is the pre delay (the PreDly column).
     pub fn set_pre_delay(&mut self, ms: f64) {
-        if ms * 32.0 == self.pre_delay {
-            return;
-        }
         self.pre_delay = ms * 32.0;
         self.place();
     }
 
     /// `ms` is the gate time, 5 to 500 ms.
     pub fn set_gate_time(&mut self, ms: f64) {
-        if ms * 32.0 == self.gate_time {
-            return;
-        }
         self.gate_time = ms * 32.0;
         self.place();
     }
 
     #[inline]
     pub fn process(&mut self, x: f64) {
-        let step = self.step;
-        if self.fade.tick() {
-            self.previous_left = self.delays_left;
-            self.previous_right = self.delays_right;
-            self.delays_left = self.targets_left;
-            self.delays_right = self.targets_right;
-        }
         let gains = &PATTERNS[self.pattern];
         let mut v = self.dc_blocker.process(x);
         for (k, line) in self.diffuser.iter_mut().enumerate() {
             // The allpass: w = x - g w[n-N], y = w[n-N] + g w
-            let d = line.read_sinc(DIFFUSER[k] * step - 1.0);
+            let d = self.diffuser_reads[k].read(line);
             let w = v - ALLPASS * d;
             line.write(w);
             v = d + ALLPASS * w;
@@ -147,19 +133,14 @@ impl GateReverb {
         line.write(v);
         let mut left = 0.0;
         let mut right = 0.0;
-        for i in 0..12 {
-            left += gains[i] * line.read_sinc(self.delays_left[i]);
-            right += gains[i + 12] * line.read_sinc(self.delays_right[i]);
-        }
-        if self.fade.active {
-            let mut old_left = 0.0;
-            let mut old_right = 0.0;
-            for i in 0..12 {
-                old_left += gains[i] * line.read_sinc(self.previous_left[i]);
-                old_right += gains[i + 12] * line.read_sinc(self.previous_right[i]);
+        // The taps read after this sample's write
+        for i in 0..24 {
+            let y = gains[i] * self.reads[i].read(line);
+            if i < 12 {
+                left += y;
+            } else {
+                right += y;
             }
-            left = old_left + self.fade.gain * (left - old_left);
-            right = old_right + self.fade.gain * (right - old_right);
         }
         self.left = left;
         self.right = right;
@@ -171,7 +152,6 @@ impl GateReverb {
             line.clear();
         }
         self.line.clear();
-        self.fade.clear();
         self.left = 0.0;
         self.right = 0.0;
     }
@@ -181,9 +161,8 @@ impl GateReverb {
         for i in 0..12 {
             let left = self.pre_delay + js_round(TAPS_LEFT[i] * self.gate_time) - 1.0;
             let right = self.pre_delay + RIGHT_OFFSET + js_round(TAPS_RIGHT[i] * self.gate_time);
-            self.targets_left[i] = 0.0f64.max(left * self.step);
-            self.targets_right[i] = 0.0f64.max(right * self.step);
+            self.reads[i].set(&self.line, 0.0f64.max(left) * self.step);
+            self.reads[i + 12].set(&self.line, right * self.step);
         }
-        self.fade.request();
     }
 }

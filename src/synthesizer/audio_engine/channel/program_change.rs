@@ -82,10 +82,10 @@ impl MidiChannel {
         // Commit changes made to user drums.
         // SCVA does not play drum sounds until the change is sent, even if this patch was selected before then.
         // See the corresponding test in MIDI tests.
+        // With the User Drum lock on, the set still gets copied here, the lock only keeps MIDI from editing it.
         let preset_ref = self.preset.as_ref().unwrap();
         if preset_ref.is_gm_gs_drum
             && (preset_ref.program == GS_USER_DRUM_1 || preset_ref.program == GS_USER_DRUM_2)
-            && !locks.user_drum
         {
             spessa_synth_info(&format!(
                 "Committing changes to User Drum Set {}!",
@@ -95,14 +95,17 @@ impl MidiChannel {
                 Some(drum_set) => {
                     let set = &sound_bank_manager.user_drum_sets[drum_set];
                     // Purge cache for this preset to cache the new drum voice data
-                    set.generation.set(set.generation.get().wrapping_add(1));
                     // Copy drum param data
-                    for (i, binding) in set.key_params.iter().enumerate() {
-                        DrumParameterUtils::copy_into(&binding.drum, &mut self.drum_params[i]);
-                        // SC-55 uses 100 cents, SC-88 and above is 50
-                        // Refer to source binding and convert the copy to semitones
-                        self.drum_params[i].pitch_coarse *=
-                            if binding.source_drum_set == 1 { 1.0 } else { 0.5 };
+                    set.commit();
+                    // The drum lock keeps the channel's own drum parameters, like reset_drum_params above
+                    if !locks.drum {
+                        for (i, binding) in set.key_params.iter().enumerate() {
+                            DrumParameterUtils::copy_into(&binding.drum, &mut self.drum_params[i]);
+                            // SC-55 uses 100 cents, SC-88 and above is 50
+                            // Refer to source binding and convert the copy to semitones
+                            self.drum_params[i].pitch_coarse *=
+                                if binding.source_drum_set == 1 { 1.0 } else { 0.5 };
+                        }
                     }
                 }
                 None => SpessaLog::warn(&format!(

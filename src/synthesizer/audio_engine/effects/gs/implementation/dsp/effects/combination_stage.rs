@@ -3,7 +3,7 @@
 
 use super::prelude::*;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay::Delay;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::{STEP_MS, SWING_MS, delay3, feedback_gain, hf_damp, modulation_depth, pre_delay, rate1};
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::enums::combination_stages;
@@ -71,7 +71,7 @@ impl ModulationStage {
         offsets[skewed..].fill(skew as f64 * STEP_MS);
         let left_read = if skew > 0 { 0 } else { skewed };
         let right_read = if skew > 0 { skewed } else { 0 };
-        let mut delay = ModulatedDelay::new(sample_rate, memory, offsets.len(), 101.0 + SWING_MS);
+        let mut delay = ModulatedDelay::new(sample_rate, memory, offsets.len(), 101.0 + SWING_MS, false);
         delay.set_curve(flanger);
         if paired {
             let mut read = 1;
@@ -157,7 +157,7 @@ struct DelayStage {
 
 impl DelayStage {
     fn new(sample_rate: f64, memory: &mut DelayMemory, skew: i32) -> Self {
-        let mut delay = Delay::new(sample_rate, memory, 2, 500.0);
+        let mut delay = Delay::new(sample_rate, memory, 2, 500.0, 0);
         delay.set_damp_taps(true);
         Self {
             left: 0.0,

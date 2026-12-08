@@ -144,6 +144,10 @@ impl SpessaSynthSequencer {
             .collect();
 
         loop {
+            // A song without events has nothing to seek through, and the next tick ends it like any other song
+            if self.songs[song_idx].timeline.is_empty() {
+                break;
+            }
             // Find the next event
             let Some(&e) = self.songs[song_idx].timeline.get(self.index) else {
                 self.stop();

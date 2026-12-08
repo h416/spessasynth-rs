@@ -17,7 +17,8 @@ pub fn read_le64_indexed(data: &mut IndexedByteArray, bytes_amount: usize) -> u6
 pub fn read_le64(data: &[u8], bytes_amount: usize, offset: usize) -> u64 {
     let mut out: u64 = 0;
     for i in 0..bytes_amount {
-        out |= (data[offset + i] as u64) << (i * 8);
+        // A byte past the end reads as 0, as in read_little_endian
+        out |= (data.get(offset + i).copied().unwrap_or(0) as u64) << (i * 8);
     }
     out
 }
@@ -28,7 +29,7 @@ pub fn read_le64(data: &[u8], bytes_amount: usize, offset: usize) -> u64 {
 pub fn read_little_endian(data: &[u8], bytes_amount: usize, offset: usize) -> u32 {
     let mut out: u32 = 0;
     for i in 0..bytes_amount {
-        out |= (data[offset + i] as u32) << (i * 8);
+        out |= (data.get(offset + i).copied().unwrap_or(0) as u32) << (i * 8);
     }
     out
 }

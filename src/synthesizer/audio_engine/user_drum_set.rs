@@ -7,7 +7,7 @@
 //! presets; Rust lists a placeholder `BasicPreset` for it with a sentinel bank index
 //! (see `SoundBankManager::user_drum_bank_idx`), and note_on resolves the voices
 //! through `SynthesizerCore::get_user_drum_voices`.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::midi::drum_parameters::{DrumParameterUtils, UserDrumSetParameter};
 use crate::soundbank::basic_soundbank::midi_patch::MidiPatch;
@@ -28,6 +28,11 @@ pub struct UserDrumSet {
     /// The key parameters for this drum set.
     /// Index is the MIDI key, value are the parameters for this key.
     pub key_params: Vec<UserDrumSetParameter>,
+    /// The key parameters the notes play, copied from `key_params` by `commit`.
+    /// Changes to the set are only heard after the program change that selects it,
+    /// and cached voices are built from these too.
+    /// A `RefCell` for the same reason as `generation`.
+    active_params: RefCell<Vec<UserDrumSetParameter>>,
     /// Bumped when changes are committed (program change to this set).
     /// TS purges the cached voices of the patch at that point
     /// (`synthCore.purgeCachedPatch(preset)`); Rust tags the cached voices of a user drum
@@ -44,6 +49,7 @@ impl UserDrumSet {
             program,
             name: name.to_string(),
             key_params: (0..128).map(DrumParameterUtils::default_user_data).collect(),
+            active_params: RefCell::new((0..128).map(DrumParameterUtils::default_user_data).collect()),
             generation: Cell::new(0),
         };
         // Correct init
@@ -52,6 +58,8 @@ impl UserDrumSet {
     }
 
     /// Resets the drum set.
+    /// The notes keep playing the last committed parameters until the next `commit`,
+    /// like the voices already cached for this set.
     pub fn reset(&mut self) {
         // Initialize all 128 keys to the default drum patch
         for i in 0..128 {
@@ -62,6 +70,24 @@ impl UserDrumSet {
         }
     }
 
+    /// Makes the notes play the current key parameters.
+    /// Called by the program change that selects this set.
+    /// Also purges the cached voices of this set (`purgeCachedPatch` next to it in TS, see `generation`).
+    /// Equivalent to: commit()
+    pub fn commit(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        let mut active_params = self.active_params.borrow_mut();
+        for (key, active) in self.key_params.iter().zip(active_params.iter_mut()) {
+            DrumParameterUtils::copy_into_user(key, active);
+        }
+    }
+
+    /// The parameters the notes of a key play.
+    /// Equivalent to: `this.activeParams[midiNote]`
+    pub fn active_param(&self, midi_note: usize) -> UserDrumSetParameter {
+        self.active_params.borrow()[midi_note].clone()
+    }
+
     /// Gets a snapshot of this User Drum Set instance.
     pub fn get_snapshot(&self) -> Vec<UserDrumSetParameter> {
         self.key_params.clone()
@@ -70,7 +96,7 @@ impl UserDrumSet {
     /// The patch a key is bound to.
     /// Equivalent to: the `tempPatch` setup in getVoiceParameters
     pub fn bound_patch(&self, midi_note: usize) -> MidiPatch {
-        let binding = &self.key_params[midi_note];
+        let binding = self.active_param(midi_note);
         MidiPatch {
             bank_lsb: binding.source_drum_set,
             bank_msb: 0,
@@ -91,6 +117,20 @@ mod tests {
         let p = s.bound_patch(38);
         assert_eq!((p.bank_lsb, p.program, p.is_gm_gs_drum), (2, 0, true));
         assert_eq!(s.key_params[38].source_note_number, 38);
+    }
+
+    #[test]
+    fn changes_play_after_commit() {
+        let mut s = UserDrumSet::new(64, "User Drum Set 1");
+        s.key_params[38].program = 8;
+        s.key_params[38].source_note_number = 40;
+        assert_eq!(s.bound_patch(38).program, 0);
+        assert_eq!(s.active_param(38).source_note_number, 38);
+        s.commit();
+        assert_eq!(s.bound_patch(38).program, 8);
+        assert_eq!(s.active_param(38).source_note_number, 40);
+        s.reset();
+        assert_eq!(s.bound_patch(38).program, 8);
     }
 
     #[test]

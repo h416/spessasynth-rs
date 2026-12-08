@@ -1,9 +1,9 @@
 //! The Compressor and Limiter of the Sound Canvas.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/dynamics.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
-use super::delay_line::DelayLine;
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use super::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::glue::saturate;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;

@@ -10,7 +10,11 @@ use crate::utils::indexed_array::IndexedByteArray;
 pub fn read_binary_string(data: &[u8], bytes: usize, offset: usize) -> String {
     let mut string = String::new();
     for i in 0..bytes {
-        let byte = data[offset + i];
+        // TS appends String.fromCharCode(undefined), a zero character, past the end
+        let Some(&byte) = data.get(offset + i) else {
+            string.push('\0');
+            continue;
+        };
         if byte == 0 {
             return string;
         }
@@ -30,8 +34,8 @@ pub fn read_binary_string_indexed(data: &mut IndexedByteArray, bytes: usize) -> 
 
 /// Converts an ASCII string into an IndexedByteArray.
 /// `add_zero`: appends a null terminator byte.
-/// `ensure_even`: pads to an even byte count.
-/// Equivalent to: getStringBytes(string, addZero, ensureEven)
+/// `ensure_even`: pads to an even byte count (Rust only, for the writers).
+/// Equivalent to: getStringBytes(string, addZero)
 pub fn get_string_bytes(string: &str, add_zero: bool, ensure_even: bool) -> IndexedByteArray {
     let mut len = string.len();
     if add_zero {

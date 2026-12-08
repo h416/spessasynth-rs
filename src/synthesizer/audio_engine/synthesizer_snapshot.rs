@@ -141,6 +141,9 @@ pub fn apply_snapshot(core: &mut SynthesizerCore, snapshot: &SynthesizerSnapshot
                 &mut core.sound_bank_manager.user_drum_sets[drum_set].key_params[midi_note],
             );
         }
+        // The snapshot doesn't keep what was committed, so the restored set plays right away
+        // (commit also purges the cached voices of the set)
+        core.sound_bank_manager.user_drum_sets[drum_set].commit();
     }
 
     // Restore MIDI parameters
@@ -244,7 +247,7 @@ mod tests {
         core.set_reverb_macro(6);
         core.set_chorus_macro(5);
         core.xg_chorus_block.send_to_reverb = 33;
-        core.xg_variation_block.part_number = 4;
+        core.xg_variation_block.set_part_number(4);
         core.xg_reverb_block.system.r#return = 50;
         let snap = get_synthesizer_snapshot(&core);
 
