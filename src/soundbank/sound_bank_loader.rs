@@ -239,7 +239,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Format detection: bytes 8-11 must equal "dls " (case-insensitive)
+    // Format detection: bytes 8-11 must equal "DLS "
     // -----------------------------------------------------------------------
 
     #[test]

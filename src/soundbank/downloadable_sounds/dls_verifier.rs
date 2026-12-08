@@ -142,14 +142,14 @@ mod tests {
 
     #[test]
     fn test_verify_header_case_sensitive() {
-        // matches even if chunk.header is uppercase
+        // an uppercase chunk.header does not match a lowercase name
         let chunk = make_chunk("RIFF", &[]);
         assert!(verify_header(&chunk, &["riff"]).is_err());
     }
 
     #[test]
     fn test_verify_header_expected_case_sensitive() {
-        // matches even if expected is uppercase and chunk.header is lowercase
+        // a lowercase chunk.header does not match an uppercase name
         let chunk = make_chunk("list", &[]);
         assert!(verify_header(&chunk, &["LIST"]).is_err());
     }
