@@ -3,7 +3,7 @@
 
 use super::prelude::*;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay::Delay;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::stereo_output::StereoOutput;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::{SWING_MS, chorus_phase, delay3, feedback_gain, hf_damp, modulation_depth, rate1};
@@ -38,12 +38,12 @@ pub struct GSModulationDelay {
 impl GSModulationDelay {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, LIMITS, &[]);
-        let mut delay_l = Delay::new(sample_rate, memory, 1, 500.0);
-        let mut delay_r = Delay::new(sample_rate, memory, 1, 500.0);
+        let mut delay_l = Delay::new(sample_rate, memory, 1, 500.0, 0);
+        let mut delay_r = Delay::new(sample_rate, memory, 1, 500.0, 0);
         delay_l.set_damp_taps(true);
         delay_r.set_damp_taps(true);
-        let mut modulation_l = ModulatedDelay::new(sample_rate, memory, 1, DEPTH_SCALE * SWING_MS);
-        let mut modulation_r = ModulatedDelay::new(sample_rate, memory, 1, DEPTH_SCALE * SWING_MS);
+        let mut modulation_l = ModulatedDelay::new(sample_rate, memory, 1, DEPTH_SCALE * SWING_MS, false);
+        let mut modulation_r = ModulatedDelay::new(sample_rate, memory, 1, DEPTH_SCALE * SWING_MS, false);
         modulation_l.set_dc_blocker(false);
         modulation_r.set_dc_blocker(false);
         let mut effect = Self {

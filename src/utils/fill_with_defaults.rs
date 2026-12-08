@@ -14,10 +14,10 @@
 /// per-field merge that TypeScript does at runtime. By the time such a value reaches this
 /// function it is a *complete* `T`, so `fillWithDefaults` only needs to choose between that
 /// complete override (`Some`) and the plain default (`None`) — matching how call sites in
-/// this codebase already handle optional `...Options` parameters (see `audio_to_wav` in
-/// `write_wav.rs`).
+/// this codebase already handle optional `...Options` parameters (see `write_wav_file` in
+/// `audio_files/wav.rs`).
 ///
-/// The only Rust caller is `audio_to_wav` (`write_wav.rs`); the other TS call sites take
+/// The only Rust caller is `write_wav_file` (`audio_files/wav.rs`); the other TS call sites take
 /// their options as plain Rust structs.
 ///
 /// Equivalent to: `fillWithDefaults<T>(obj, defObj)`

@@ -2,7 +2,8 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/tremolo_effect.ts
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::DC_BLOCKER_HZ;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::shelf_eq::{ShelfEq, shelf_corners};
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::tremolo::Tremolo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::rate1;

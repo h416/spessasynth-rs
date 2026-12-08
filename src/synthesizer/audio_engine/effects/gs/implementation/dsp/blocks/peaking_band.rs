@@ -1,7 +1,7 @@
 //! A constant Q peaking band of the hardware's EQs.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/peaking_band.ts
 
-use super::biquad::Biquad;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::peaking_table::{
     PEAKING_TABLE, peaking_entry,
 };
@@ -13,26 +13,28 @@ pub fn peaking_gain(value: u8) -> usize {
 
 /// A constant Q peaking band of the hardware's EQs.
 /// The width is given as the lower edge of the band in Hz, so the center and the lower skirt stay put at any rate.
-/// TS `PeakingBand extends Biquad`; Rust wraps a `Biquad`.
+/// TS `PeakingBand extends SVFSection`; Rust wraps an `SvfSection`.
 #[derive(Clone)]
 pub struct PeakingBand {
-    pub biquad: Biquad,
+    section: SvfSection,
 }
 
 impl PeakingBand {
     pub fn new(sample_rate: f64) -> Self {
         Self {
-            biquad: Biquad::new(sample_rate),
+            section: SvfSection::new(sample_rate),
         }
     }
 
     /// `frequency` is the center in Hz, `lower_edge` the lower edge of the band in Hz (below the center),
     /// `gain_db` the gain at the center.
     pub fn set(&mut self, frequency: f64, lower_edge: f64, gain_db: f64) {
-        let t = self.biquad.prewarp(frequency);
+        let t = self.section.prewarp(frequency);
         // The edges sit geometrically around the center on the prewarped axis, and their distance is center / Q
-        let edge = self.biquad.prewarp(lower_edge);
-        self.biquad.set_peaking(frequency, t / ((t * t) / edge - edge), gain_db);
+        // At a low rate the clamp of `prewarp` can put both at 0.49 fs, a band with no damping
+        // Prewarping only spreads edges apart, so keeping their ratio in Hz changes nothing below the clamp
+        let edge = self.section.prewarp(lower_edge).min((t * lower_edge) / frequency);
+        self.section.set_peaking(frequency, t / ((t * t) / edge - edge), gain_db);
     }
 
     /// Sets one of the hardware's peaking entries (`PEAKING_TABLE`): the frequency table (0-16), the Q index (0-4)
@@ -50,15 +52,15 @@ impl PeakingBand {
     }
 
     pub fn set_off(&mut self) {
-        self.biquad.set_off();
+        self.section.set_off();
     }
 
     #[inline]
     pub fn process(&mut self, x: f64) -> f64 {
-        self.biquad.process(x)
+        self.section.process(x)
     }
 
     pub fn clear(&mut self) {
-        self.biquad.clear();
+        self.section.clear();
     }
 }

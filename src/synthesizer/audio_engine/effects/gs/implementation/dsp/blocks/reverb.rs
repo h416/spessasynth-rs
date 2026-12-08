@@ -1,11 +1,12 @@
 //! The Reverb and Delay types' reverb: a diffuser and two independent tanks, read by four taps per side.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/reverb.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
-use super::crossfade::Crossfade;
-use super::delay_line::DelayLine;
-use super::delay_memory::DelayMemory;
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter, damp_corner};
+use crate::synthesizer::audio_engine::effects::dsp::faded_read::FadedRead;
+use crate::synthesizer::audio_engine::effects::dsp::fixed_read::FixedRead;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::delay_memory::DelayMemory;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 
 /// The lines of the reverb. Each holds what one stage writes: the pre delay, the diffuser's three allpasses, then per
 /// tank the first allpass, its output (the first delay segment), the second allpass and its output (the second
@@ -114,11 +115,6 @@ const LINE_LENGTHS: [f64; 12] = [
     4552.0, 917.0, 377.0, 216.0, 993.0, 1913.0, 813.0, 3338.0, 1228.0, 2948.0, 1545.0, 2248.0,
 ];
 
-/// How many host samples later the whole forward path runs, and how much earlier the outputs read, so that even the
-/// shortest pre delay is read band-limited (the interpolator needs 7 newer samples). The outputs read 140 32 kHz
-/// samples or more, so they have room.
-const LOOKAHEAD: f64 = 8.0;
-
 /// The gain of every allpass.
 const ALLPASS: f64 = 0.5;
 
@@ -130,8 +126,8 @@ const PRE_GAIN: f64 = (127.0 / 128.0) * (127.0 / 128.0);
 /// and the time gain back to the start). The stereo image comes from the output taps alone, four per side spread
 /// over both tanks.
 ///
-/// The delays are the hardware's 32 kHz sample counts, read band-limited at other rates. The left output is one
-/// 32 kHz sample earlier than the program's (the shared stage reads the left input one sample late, so the program's
+/// The delays are the hardware's 32 kHz sample counts, read through all-pass reads at other rates (flat, so the tanks
+/// keep their decay at every frequency). The left output is one 32 kHz sample earlier than the program's (the shared stage reads the left input one sample late, so the program's
 /// mono input is one sample behind the dry left), the right one is the program's (its output is one sample late).
 pub struct Reverb {
     pub left: f64,
@@ -144,11 +140,13 @@ pub struct Reverb {
     /// One 32 kHz sample in host samples.
     step: f64,
     character: usize,
-    /// The pre delay read, the one set, and the one read before it while a change crossfades (32 kHz samples).
+    /// The pre delay in 32 kHz samples.
     pre_delay: f64,
-    target_pre_delay: f64,
-    previous_pre_delay: f64,
-    fade: Crossfade,
+    /// The reads of what the stages wrote before this sample (one per line, the pre delay line's is not used), the
+    /// pre delay read and the output taps (left, then right).
+    reads: Vec<FixedRead>,
+    pre_read: FadedRead,
+    output_reads: Vec<FixedRead>,
     time: f64,
 }
 
@@ -157,11 +155,11 @@ impl Reverb {
         let step = sample_rate / HARDWARE_RATE;
         let lines = LINE_LENGTHS
             .iter()
-            .map(|&length| memory.line((length * step).ceil() + LOOKAHEAD))
+            .map(|&length| memory.line((length * step).ceil()))
             .collect();
         let mut dc_blocker = FirstOrderFilter::new(sample_rate);
         dc_blocker.set_high_pass(DC_BLOCKER_HZ, 1.0);
-        Self {
+        let mut reverb = Self {
             left: 0.0,
             right: 0.0,
             lines,
@@ -172,32 +170,37 @@ impl Reverb {
             step,
             character: 0,
             pre_delay: 1.0,
-            target_pre_delay: 1.0,
-            previous_pre_delay: 1.0,
-            fade: Crossfade::new(sample_rate),
+            reads: vec![FixedRead::new(false); LINE_LENGTHS.len()],
+            pre_read: FadedRead::new(sample_rate, false),
+            output_reads: vec![FixedRead::new(false); 8],
             time: 0.0,
-        }
+        };
+        reverb.place();
+        reverb
     }
 
     /// `type` is the Reverb type (0-5: Room 1, Room 2, Stage 1, Stage 2, Hall 1, Hall 2).
     pub fn set_type(&mut self, r#type: u8) {
-        self.character = (r#type >> 1) as usize;
+        if self.character != (r#type >> 1) as usize {
+            self.character = (r#type >> 1) as usize;
+            self.place();
+        }
         if r#type & 1 != 0 {
             self.input_low_pass.set_off();
         } else {
             self.input_low_pass
-                .set_damp(damp_corner(CHARACTERS[self.character].input_pole));
+                .set_damp_pole(CHARACTERS[self.character].input_pole, HARDWARE_RATE);
         }
     }
 
     /// `ms` is the pre delay (the PreDly column).
     pub fn set_pre_delay(&mut self, ms: f64) {
         // One 32 kHz sample more, the program reads the line before it writes it
-        if 1.0 + ms * 32.0 == self.target_pre_delay {
-            return;
-        }
-        self.target_pre_delay = 1.0 + ms * 32.0;
-        self.fade.request();
+        self.pre_delay = 1.0 + ms * 32.0;
+        self.pre_read.set(
+            &self.lines[l::PRE],
+            (self.pre_delay + CHARACTERS[self.character].diffuser[3]) * self.step,
+        );
     }
 
     /// `gain` is the gain per pass through a tank (`reverb_time`).
@@ -211,39 +214,31 @@ impl Reverb {
             self.damp_left.set_off();
             self.damp_right.set_off();
         } else {
-            self.damp_left.set_damp(hz);
-            self.damp_right.set_damp(hz);
+            self.damp_left.set_damp(hz, HARDWARE_RATE);
+            self.damp_right.set_damp(hz, HARDWARE_RATE);
         }
     }
 
     #[inline]
     pub fn process(&mut self, x: f64) {
-        let step = self.step;
         let c = &CHARACTERS[self.character];
-        let d1 = self.before(l::DIFFUSER1, c.diffuser[0]);
-        let d2 = self.before(l::DIFFUSER2, c.diffuser[1]);
-        let d3 = self.before(l::DIFFUSER3, c.diffuser[2]);
-        let l1 = self.before(l::LEFT_ALLPASS1, c.left[0]);
-        let l_mid = self.before(l::LEFT_SEGMENT1, c.left[1]);
-        let l2 = self.before(l::LEFT_ALLPASS2, c.left[2]);
-        let l_loop = self.before(l::LEFT_SEGMENT2, c.left[3]);
-        let r1 = self.before(l::RIGHT_ALLPASS1, c.right[0]);
-        let r_mid = self.before(l::RIGHT_SEGMENT1, c.right[1]);
-        let r2 = self.before(l::RIGHT_ALLPASS2, c.right[2]);
-        let r_loop = self.before(l::RIGHT_SEGMENT2, c.right[3]);
+        let d1 = self.before(l::DIFFUSER1);
+        let d2 = self.before(l::DIFFUSER2);
+        let d3 = self.before(l::DIFFUSER3);
+        let l1 = self.before(l::LEFT_ALLPASS1);
+        let l_mid = self.before(l::LEFT_SEGMENT1);
+        let l2 = self.before(l::LEFT_ALLPASS2);
+        let l_loop = self.before(l::LEFT_SEGMENT2);
+        let r1 = self.before(l::RIGHT_ALLPASS1);
+        let r_mid = self.before(l::RIGHT_SEGMENT1);
+        let r2 = self.before(l::RIGHT_ALLPASS2);
+        let r_loop = self.before(l::RIGHT_SEGMENT2);
 
-        if self.fade.tick() {
-            self.previous_pre_delay = self.pre_delay;
-            self.pre_delay = self.target_pre_delay;
-        }
         let input = self.input_low_pass.process(self.dc_blocker.process(x));
         let lines = &mut self.lines;
         lines[l::PRE].write(c.input_gain * PRE_GAIN * input);
-        let mut pre = lines[l::PRE].read_sinc((self.pre_delay + c.diffuser[3]) * step + LOOKAHEAD);
-        if self.fade.active {
-            let old = lines[l::PRE].read_sinc((self.previous_pre_delay + c.diffuser[3]) * step + LOOKAHEAD);
-            pre = old + self.fade.gain * (pre - old);
-        }
+        // The diffuser's delay is part of this one
+        let pre = self.pre_read.read(&lines[l::PRE]);
         // The diffuser: w = x - g w[n-N], y = w[n-N] + g w
         let w1 = pre - ALLPASS * d1;
         let w2 = d1 + ALLPASS * w1 - ALLPASS * d2;
@@ -269,8 +264,8 @@ impl Reverb {
         let mut left = 0.0;
         let mut right = 0.0;
         for i in 0..4 {
-            left += self.output(c.out_left[i], 1.0);
-            right += self.output(c.out_right[i], 0.0);
+            left += self.output_reads[i].read(&self.lines[c.out_left[i].0]);
+            right += self.output_reads[i + 4].read(&self.lines[c.out_right[i].0]);
         }
         self.left = left;
         self.right = right;
@@ -284,25 +279,46 @@ impl Reverb {
         self.input_low_pass.clear();
         self.damp_left.clear();
         self.damp_right.clear();
-        self.fade.clear();
         self.left = 0.0;
         self.right = 0.0;
     }
 
-    /// An output tap, read after this sample's writes. `early` is how many 32 kHz samples earlier than the program it
-    /// reads.
-    fn output(&self, tap: Tap, early: f64) -> f64 {
-        // The taps on the diffuser's lines come before its delay, which the pre delay holds here
-        let shift = if tap.0 <= l::DIFFUSER3 {
-            CHARACTERS[self.character].diffuser[3]
-        } else {
-            0.0
-        };
-        self.lines[tap.0].read_sinc((tap.1 - shift - early) * self.step - LOOKAHEAD)
+    /// Sets the reads to the character's delays.
+    fn place(&mut self) {
+        let c = &CHARACTERS[self.character];
+        let step = self.step;
+        let stages = [
+            (l::DIFFUSER1, c.diffuser[0]),
+            (l::DIFFUSER2, c.diffuser[1]),
+            (l::DIFFUSER3, c.diffuser[2]),
+            (l::LEFT_ALLPASS1, c.left[0]),
+            (l::LEFT_SEGMENT1, c.left[1]),
+            (l::LEFT_ALLPASS2, c.left[2]),
+            (l::LEFT_SEGMENT2, c.left[3]),
+            (l::RIGHT_ALLPASS1, c.right[0]),
+            (l::RIGHT_SEGMENT1, c.right[1]),
+            (l::RIGHT_ALLPASS2, c.right[2]),
+            (l::RIGHT_SEGMENT2, c.right[3]),
+        ];
+        // Before this sample's writes, so one host sample less
+        for (line, delay) in stages {
+            self.reads[line].set(delay * step - 1.0);
+        }
+        // The outputs read after the writes, the left one 32 kHz sample earlier than the program
+        for i in 0..8 {
+            let tap = if i < 4 { c.out_left[i] } else { c.out_right[i - 4] };
+            let early = if i < 4 { 1.0 } else { 0.0 };
+            // The taps on the diffuser's lines come before its delay, which the pre delay holds here
+            let shift = if tap.0 <= l::DIFFUSER3 { c.diffuser[3] } else { 0.0 };
+            self.output_reads[i].set((tap.1 - shift - early) * step);
+        }
+        self.pre_read
+            .set(&self.lines[l::PRE], (self.pre_delay + c.diffuser[3]) * step);
     }
 
-    /// A read of what a stage wrote before this sample. `delay` is in 32 kHz samples.
-    fn before(&self, line: usize, delay: f64) -> f64 {
-        self.lines[line].read_sinc(delay * self.step - 1.0)
+    /// A read of what a stage wrote before this sample.
+    #[inline]
+    fn before(&mut self, line: usize) -> f64 {
+        self.reads[line].read(&self.lines[line])
     }
 }

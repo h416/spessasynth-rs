@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::dsp::blocks::delay_memory::DelayMemory;
+use crate::synthesizer::audio_engine::effects::dsp::delay_memory::DelayMemory;
 use super::dsp::effect_list::gs_effect_list;
 use super::dsp::effects::thru::GSThru;
 use super::dsp::insertion_processor::DefaultGSInsertionProcessor;

@@ -1,8 +1,8 @@
 //! The default GS reverb implementation, modeled on the reverb of the Sound Canvas.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/reverb.ts
 
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay_line::DelayLine;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::send_input::{
     LEVEL_UNITY, SendInput,
 };
@@ -359,7 +359,7 @@ impl ReverbTank {
         self.delay1_length = to_host_samples(t.delay1, step);
         self.allpass2.set_length(to_host_samples(t.allpass2, step));
         self.delay2_length = to_host_samples(t.delay2, step);
-        self.damping.set_damp_pole(tank.damping);
+        self.damping.set_damp_pole(tank.damping, HARDWARE_RATE);
     }
 
     /// `x` is the diffused input, `feedback` the gain of the way back, before the damping.

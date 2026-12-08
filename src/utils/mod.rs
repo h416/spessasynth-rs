@@ -7,6 +7,7 @@
 //!
 //! Note: `SpessaSynthCoreUtils` (a JS-only utility aggregate object) is not ported.
 
+pub mod audio_files;
 pub mod byte_functions;
 pub mod date;
 pub mod fill_with_defaults;
@@ -15,13 +16,12 @@ pub mod loggin;
 pub mod midi_hacks;
 pub mod other;
 pub mod riff_chunk;
-pub mod write_wav;
 
 // --- Re-exports (equivalent to the `export { ... } from "..."` lines in exports.ts) ---
 
+pub use audio_files::audio_files::audio_to_wav;
 pub use indexed_array::IndexedByteArray;
 pub use riff_chunk::FourCC;
-pub use write_wav::audio_to_wav;
 
 // --- Types and constants from exports.ts ---
 
@@ -39,16 +39,6 @@ pub struct WaveMetadata {
     pub genre: Option<String>,
 }
 
-/// Loop start/end points in seconds.
-/// Equivalent to the inline `loop?: { start: number; end: number }` type in WaveWriteOptions.
-#[derive(Debug, Clone)]
-pub struct WaveLoopPoints {
-    /// Loop start in seconds.
-    pub start: f64,
-    /// Loop end in seconds.
-    pub end: f64,
-}
-
 /// Options for WAV file writing.
 /// Equivalent to: `interface WaveWriteOptions` in exports.ts
 #[derive(Debug, Clone)]
@@ -56,9 +46,10 @@ pub struct WaveWriteOptions {
     /// Normalize audio to prevent clipping. Recommended.
     /// Equivalent to: `normalizeAudio: boolean`
     pub normalize_audio: bool,
-    /// Loop start/end points in seconds. `None` means no CUE chunk is written.
-    /// Equivalent to: `loop?: { start: number; end: number }`
-    pub loop_points: Option<WaveLoopPoints>,
+    /// The loop start and end (exclusive) in sample points. A CUE chunk is written if both are set.
+    /// Equivalent to: `loopStart?: number; loopEnd?: number`
+    pub loop_start: Option<u32>,
+    pub loop_end: Option<u32>,
     /// Metadata written into the INFO LIST chunk.
     /// Equivalent to: `metadata: Partial<WaveMetadata>`
     pub metadata: WaveMetadata,
@@ -68,11 +59,12 @@ impl Default for WaveWriteOptions {
     fn default() -> Self {
         Self {
             normalize_audio: true,
-            loop_points: None,
+            loop_start: None,
+            loop_end: None,
             metadata: WaveMetadata::default(),
         }
     }
 }
 
-// Note: `DEFAULT_WAV_WRITE_OPTIONS` is in `write_wav.rs`, like TS (it is not part of
-// `exports.ts`); see `write_wav::DEFAULT_WAV_WRITE_OPTIONS`.
+// Note: `DEFAULT_WAV_WRITE_OPTIONS` is in `audio_files/wav.rs`, like TS (it is not part of
+// `exports.ts`); see `audio_files::wav::DEFAULT_WAV_WRITE_OPTIONS`.

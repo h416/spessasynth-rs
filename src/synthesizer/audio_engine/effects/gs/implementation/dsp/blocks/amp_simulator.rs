@@ -2,10 +2,10 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/amp_simulator.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::biquad::Biquad;
-use super::delay_line::DelayLine;
-use super::first_order_filter::FirstOrderFilter;
-use super::state_variable_filter::StateVariableFilter;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::state_variable_filter::StateVariableFilter;
 
 /// The cabinet echo of the 3 Stack (27 samples on the hardware).
 const COMB_SECONDS: f64 = 27.0 / HARDWARE_RATE;
@@ -68,7 +68,7 @@ const AMP_MODELS: [AmpModel; 4] = [
 pub struct AmpSimulator {
     shelf: FirstOrderFilter,
     high_pass: StateVariableFilter,
-    cabinet: Biquad,
+    cabinet: SvfSection,
     low_pass: StateVariableFilter,
     comb: DelayLine,
     comb_delay: f64,
@@ -81,9 +81,9 @@ impl AmpSimulator {
         let comb_delay = COMB_SECONDS * sample_rate;
         Self {
             shelf: FirstOrderFilter::new(sample_rate),
-            high_pass: StateVariableFilter::new(sample_rate),
-            cabinet: Biquad::new(sample_rate),
-            low_pass: StateVariableFilter::new(sample_rate),
+            high_pass: StateVariableFilter::new(sample_rate, HARDWARE_RATE),
+            cabinet: SvfSection::new(sample_rate),
+            low_pass: StateVariableFilter::new(sample_rate, HARDWARE_RATE),
             comb: DelayLine::new(comb_delay.ceil() + 1.0),
             comb_delay,
             gain: 0.0,

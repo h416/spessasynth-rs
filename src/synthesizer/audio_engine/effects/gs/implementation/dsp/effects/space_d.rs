@@ -30,7 +30,8 @@ pub struct GSSpaceD {
 impl GSSpaceD {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let mut effect = Self {
-            md: GSStereoModulatedDelay::new(sample_rate, memory, 2, DEFAULTS, &[]),
+            // The outputs are differences of the two lines, near nulls that the all-pass read's phase drift would move
+            md: GSStereoModulatedDelay::new(sample_rate, memory, 2, true, DEFAULTS, &[]),
         };
         DefaultGSInsertionProcessor::reset(&mut effect);
         effect

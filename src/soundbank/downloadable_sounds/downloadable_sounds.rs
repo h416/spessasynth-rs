@@ -94,8 +94,8 @@ impl DownloadableSounds {
         let first_chunk = RIFFChunk::read(&mut data_array, false, false);
         verify_header(&first_chunk, &["RIFF"])?;
         verify_text(
-            &read_binary_string_indexed(&mut data_array, 4).to_lowercase(),
-            &["dls "],
+            &read_binary_string_indexed(&mut data_array, 4),
+            &["DLS "],
         )?;
 
         // Collect all top-level chunks.
@@ -533,8 +533,8 @@ impl DownloadableSounds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::soundbank::basic_soundbank::basic_sample::BasicSample;
     use crate::soundbank::basic_soundbank::basic_soundbank::BasicSoundBank;
-    use crate::soundbank::downloadable_sounds::dls_sample::w_format_tag;
     use crate::soundbank::downloadable_sounds::sample::DownloadableSoundsSample;
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -967,7 +967,7 @@ mod tests {
     #[test]
     fn test_write_read_roundtrip_one_sample() {
         let mut dls = DownloadableSounds::new();
-        let s = DownloadableSoundsSample::new(w_format_tag::PCM, 2, 44_100, vec![0u8; 4]);
+        let s = DownloadableSoundsSample::from_sf_sample(&mut BasicSample::empty());
         dls.samples.push(s);
         let bytes = dls.write();
         let dls2 = DownloadableSounds::read(&bytes).unwrap();
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn test_to_sf_one_sample_added() {
         let mut dls = DownloadableSounds::new();
-        let s = DownloadableSoundsSample::new(w_format_tag::PCM, 2, 44_100, vec![0u8; 4]);
+        let s = DownloadableSoundsSample::from_sf_sample(&mut BasicSample::empty());
         dls.samples.push(s);
         let bank = dls.to_sf();
         assert_eq!(bank.samples.len(), 1);

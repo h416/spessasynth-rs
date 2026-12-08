@@ -6,6 +6,11 @@
 use crate::utils::loggin::spessa_synth_info;
 use crate::utils::other::array_to_hex_string;
 
+/// A byte of the message. TS reads `undefined` past its end, which is 0 in the bitwise expressions it is used in.
+pub fn byte_at(syx: &[u8], index: usize) -> u8 {
+    syx.get(index).copied().unwrap_or(0)
+}
+
 /// Outputs an informational log for a SysEx operation.
 /// TypeScript's `SysExAcceptedArray` is a union of various typed arrays,
 /// but in Rust it is unified as raw bytes `&[u8]`.

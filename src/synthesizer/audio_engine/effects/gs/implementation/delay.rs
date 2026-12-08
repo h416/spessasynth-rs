@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::send_input::{
     GAIN_SCALE, LEVEL_UNITY, SendInput,
 };

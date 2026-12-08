@@ -38,8 +38,7 @@ pub struct GSTimeControlDelay {
 impl GSTimeControlDelay {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, &[], &[]);
-        let mut delay = Delay::new(sample_rate, memory, 2, 1000.0);
-        delay.set_feedback_tap(1);
+        let mut delay = Delay::new(sample_rate, memory, 2, 1000.0, 1);
         delay.set_damp_taps(true);
         // The time slews by itself
         delay.set_crossfade(false);

@@ -1,7 +1,7 @@
 //! The ring modulator of Keyboard Multi: one parabolic sine carrier.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/ring_modulator.ts
 
-use super::lfo::{Lfo, parabolic_sine};
+use crate::synthesizer::audio_engine::effects::dsp::lfo::{Lfo, parabolic_sine};
 
 /// The ring modulator of Keyboard Multi: one sine carrier (the hardware's parabolic one) that the effect multiplies
 /// the signal with. Call `process` once per sample, then read `carrier`.

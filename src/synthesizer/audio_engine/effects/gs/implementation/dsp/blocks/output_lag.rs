@@ -2,8 +2,8 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/output_lag.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::delay_line::DelayLine;
-use super::first_order_filter::FLUSH;
+use crate::synthesizer::audio_engine::effects::dsp::delay_line::DelayLine;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FLUSH;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
 
 /// A fixed delay of whole 32 kHz samples. The shared stage writes the right output one 32 kHz sample late, so every

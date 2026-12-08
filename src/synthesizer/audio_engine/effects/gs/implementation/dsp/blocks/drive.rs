@@ -1,10 +1,10 @@
 //! The drive of the Sound Canvas: filters, a gain, a clipper and waveshaper, filters again and a level compensation.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/drive.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
-use super::biquad::Biquad;
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
-use super::oversampler::Oversampler;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::oversampler::Oversampler;
 
 /// A drive variant: the fixed filters around the clipper, the gain in front of it and the level compensation.
 /// Equivalent to: interface DrivePreset
@@ -21,11 +21,11 @@ pub struct DrivePreset {
         &mut FirstOrderFilter,
         &mut FirstOrderFilter,
         &mut FirstOrderFilter,
-        &mut Biquad,
+        &mut SvfSection,
     ),
     /// Designs the second order sections of the bass drives, one in front of the clipper (after the pre filters)
     /// and one at the end. Without it both are off.
-    pub design_bass: Option<fn(&mut Biquad, &mut Biquad)>,
+    pub design_bass: Option<fn(&mut SvfSection, &mut SvfSection)>,
 }
 
 /// The level compensation of the guitar drives (`DRIVE_B`).
@@ -52,7 +52,7 @@ fn guitar_distortion_design(
     pre2: &mut FirstOrderFilter,
     pre3: &mut FirstOrderFilter,
     post: &mut FirstOrderFilter,
-    peak: &mut Biquad,
+    peak: &mut SvfSection,
 ) {
     pre1.set_pole_zero(-84.12, 678.1, 1.0083);
     pre2.set_off();
@@ -89,7 +89,7 @@ fn humanizer_design(
     pre2: &mut FirstOrderFilter,
     pre3: &mut FirstOrderFilter,
     post: &mut FirstOrderFilter,
-    peak: &mut Biquad,
+    peak: &mut SvfSection,
 ) {
     pre1.set_off();
     pre2.set_off();
@@ -175,9 +175,9 @@ pub struct Drive {
     pre2: FirstOrderFilter,
     pre3: FirstOrderFilter,
     post: FirstOrderFilter,
-    peak: Biquad,
-    bass_pre: Biquad,
-    bass_post: Biquad,
+    peak: SvfSection,
+    bass_pre: SvfSection,
+    bass_post: SvfSection,
     oversampler: Option<Oversampler>,
     bass: bool,
     preset: &'static DrivePreset,
@@ -196,9 +196,9 @@ impl Drive {
             pre2: FirstOrderFilter::new(sample_rate),
             pre3: FirstOrderFilter::new(sample_rate),
             post: FirstOrderFilter::new(sample_rate),
-            peak: Biquad::new(sample_rate),
-            bass_pre: Biquad::new(sample_rate),
-            bass_post: Biquad::new(sample_rate),
+            peak: SvfSection::new(sample_rate),
+            bass_pre: SvfSection::new(sample_rate),
+            bass_post: SvfSection::new(sample_rate),
             oversampler: if sample_rate < HARDWARE_RATE {
                 Some(Oversampler::new())
             } else {

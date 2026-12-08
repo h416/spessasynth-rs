@@ -8,7 +8,7 @@ use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::delay::Delay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::drive::{Drive, DrivePreset};
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::dynamics::{Compressor, detector_gain, recovery_rate};
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::output_lag::OutputLag;
@@ -286,7 +286,7 @@ pub struct MultiModulation {
 
 impl MultiModulation {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
-        let mut delay = ModulatedDelay::new(sample_rate, memory, 2, MODULATION_PRE_DELAY + SWING_MS);
+        let mut delay = ModulatedDelay::new(sample_rate, memory, 2, MODULATION_PRE_DELAY + SWING_MS, false);
         delay.set_pre_delay(0, MODULATION_PRE_DELAY);
         delay.set_pre_delay(1, MODULATION_PRE_DELAY);
         Self {
@@ -343,7 +343,7 @@ pub struct MultiDelay {
 
 impl MultiDelay {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
-        let mut delay = Delay::new(sample_rate, memory, 1, 640.0);
+        let mut delay = Delay::new(sample_rate, memory, 1, 640.0, 0);
         // The echo is the damped tap, like the other single tap delays
         delay.set_damp_taps(true);
         Self {

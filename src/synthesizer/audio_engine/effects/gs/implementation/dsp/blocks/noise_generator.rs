@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/noise_generator.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::fround;
 
 /// The LPF column's low pass per step (`value >> 3`): the hardware's bytes (gain A over 128 on both taps, pole B over

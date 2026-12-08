@@ -26,7 +26,7 @@ pub struct GSStepFlanger {
 
 impl GSStepFlanger {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
-        let mut md = GSStereoModulatedDelay::new(sample_rate, memory, 1, DEFAULTS, &[]);
+        let mut md = GSStereoModulatedDelay::new(sample_rate, memory, 1, false, DEFAULTS, &[]);
         md.delay_l.set_curve(true);
         md.delay_r.set_curve(true);
         md.delay_l.set_step_smoothing(true);

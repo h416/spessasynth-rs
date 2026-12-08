@@ -1,7 +1,7 @@
 //! Tremolo and auto pan: an LFO that moves the gain of both channels.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/tremolo.ts
 
-use super::lfo::{Lfo, parabolic_sine};
+use crate::synthesizer::audio_engine::effects::dsp::lfo::{Lfo, parabolic_sine};
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::enums::tremolo_waves;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
 

@@ -209,7 +209,9 @@ pub struct SynthesizerCore {
     /// Equivalent to: customChannelNumbers (protected)
     pub(crate) custom_channel_numbers: bool,
 
-    /// Channel offset of the selected port (0xF5 port select SysEx).
+    /// The channel offset an F5 port select chose for live input (`process_message`).
+    /// It is added to every later live message until the next F5. Resets keep it, because the player
+    /// sends it once before the song, whose own resets must not undo it.
     /// Equivalent to: portSelectChannelOffset (protected)
     pub(crate) port_select_channel_offset: usize,
 
@@ -548,7 +550,6 @@ impl SynthesizerCore {
         self.reset_midi_parameters(system);
         // Reset private props
         self.tunings.fill(-1.0);
-        self.port_select_channel_offset = 0;
         self.custom_channel_numbers = false;
         // Clear the GS effects, then set their defaults
         if !self.system_parameters.gs_reverb_lock {
@@ -680,7 +681,7 @@ impl SynthesizerCore {
         );
 
         let is_xg = self.midi_parameters.system == MIDISystem::Xg;
-        let variation_insertion = self.xg_variation_block.insertion_mode;
+        let variation_insertion = self.xg_variation_block.insertion_mode();
         let fx = self.system_parameters.effects_enabled;
         let eq = fx && !is_xg;
 
@@ -692,7 +693,7 @@ impl SynthesizerCore {
             }
 
             for insertion in self.xg_insertion_blocks.iter() {
-                if let Some(channel) = usize::try_from(insertion.part_number)
+                if let Some(channel) = usize::try_from(insertion.part_number())
                     .ok()
                     .and_then(|n| self.midi_channels.get_mut(n))
                 {
@@ -700,7 +701,7 @@ impl SynthesizerCore {
                 }
             }
             if variation_insertion
-                && let Some(channel) = usize::try_from(self.xg_variation_block.part_number)
+                && let Some(channel) = usize::try_from(self.xg_variation_block.part_number())
                     .ok()
                     .and_then(|n| self.midi_channels.get_mut(n))
             {
@@ -814,7 +815,7 @@ impl SynthesizerCore {
             let channel_count = self.midi_channels.len();
             let part = |n: i32| usize::try_from(n).ok().filter(|&n| n < channel_count);
             for b in 0..self.xg_insertion_blocks.len() {
-                if let Some(channel) = part(self.xg_insertion_blocks[b].part_number) {
+                if let Some(channel) = part(self.xg_insertion_blocks[b].part_number()) {
                     self.process_xg_insertion(XGInsertionTarget::Insertion(b), channel, sample_count);
                 }
             }
@@ -822,7 +823,7 @@ impl SynthesizerCore {
             // Variation is processed last
             // See MU128 manual, page 154
             if variation_insertion
-                && let Some(channel) = part(self.xg_variation_block.part_number)
+                && let Some(channel) = part(self.xg_variation_block.part_number())
             {
                 self.process_xg_insertion(XGInsertionTarget::Variation, channel, sample_count);
             }
@@ -1452,26 +1453,9 @@ impl SynthesizerCore {
                 }
             };
 
-            // Audio data must be pre-loaded (SF2) or pre-decoded (SF3 vorbis).
-            let audio_data = match &sample.audio_data {
-                Some(data) => data.clone(),
-                None => {
-                    SpessaLog::warn(&format!(
-                        "Discarding invalid sample: {}",
-                        sample.name
-                    ));
-                    continue;
-                }
-            };
-
             let cv = CachedVoice::from_bank_params(
                 vp,
-                audio_data,
-                sample.original_key as i16,
-                sample.loop_start,
-                sample.loop_end,
-                sample.sample_rate as f64,
-                sample.pitch_correction as f64,
+                sample,
                 midi_note,
                 velocity,
                 self.sample_rate,

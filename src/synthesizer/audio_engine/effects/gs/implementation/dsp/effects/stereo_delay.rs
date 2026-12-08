@@ -32,8 +32,8 @@ pub struct GSStereoDelay {
 impl GSStereoDelay {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, LIMITS, &[]);
-        let mut delay_l = Delay::new(sample_rate, memory, 1, 500.0);
-        let mut delay_r = Delay::new(sample_rate, memory, 1, 500.0);
+        let mut delay_l = Delay::new(sample_rate, memory, 1, 500.0, 0);
+        let mut delay_r = Delay::new(sample_rate, memory, 1, 500.0, 0);
         delay_l.set_damp_taps(true);
         delay_r.set_damp_taps(true);
         let mut effect = Self {

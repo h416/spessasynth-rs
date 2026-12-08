@@ -638,8 +638,17 @@ impl MidiChannel {
                 // We only smooth out the initialFc part,
                 // the modulation envelope and LFO excursions are not smoothed.
                 let step = f.smoothing_step;
-                // TS: Math.max(-step, Math.min(step, initialFc - f.currentInitialFc))
-                f.current_initial_fc += (initial_fc - f.current_initial_fc).clamp(-step, step);
+                // Only the audible part of a change takes time. The rest of the sum is kept,
+                // Since an envelope or an LFO can bring it back into range
+                let low = 1500.0 - lowpass_excursion;
+                let high = 13_500.0f64.min(modulated[gt::MAX_FILTER_FC as usize] as f64) - lowpass_excursion;
+                let from = low.max(high.min(f.current_initial_fc));
+                let to = low.max(high.min(initial_fc));
+                f.current_initial_fc = if (to - from).abs() <= step {
+                    initial_fc
+                } else {
+                    from + if to > from { step } else { -step }
+                };
             } else {
                 // Filter initialization, set the current fc to target
                 f.initialized = true;
@@ -669,11 +678,20 @@ impl MidiChannel {
                 && target_cutoff > 13_499.0
                 && modulated_resonance == 0
             {
-                f.current_initial_fc = 13_500.0;
+                // We allow above 13500 at this point in time
                 // Filter is open, apply gain
                 for i in 0..sample_count {
                     out[i] += buffer[i] * gain;
                     gain += gain_inc;
+                }
+                // Continue from the last sample, so the filter doesn't click when an LFO or an envelope closes it at once.
+                // A difference between the two last samples would grow into a thump at a low cutoff, so both are the same
+                if sample_count > 0 {
+                    let last = buffer[sample_count - 1];
+                    f.x1 = last;
+                    f.x2 = last;
+                    f.y1 = last;
+                    f.y2 = last;
                 }
             } else {
                 // Check if the frequency has changed. if so, calculate new coefficients
@@ -686,6 +704,10 @@ impl MidiChannel {
                     f.filter_type = filter_type;
                     f.calculate_coefficients(target_cutoff);
                 }
+
+                // A cutoff that jumps in extreme ways can thump or get far too loud here.
+                // We keep the last samples and not the states of a state variable filter,
+                // because those burst when the resonance drops.
 
                 // Filter the input
                 // Initial filtering code was ported from meltysynth created by sinshu.
@@ -726,6 +748,16 @@ impl MidiChannel {
                     y2 = y1;
                     y1 = filtered;
                     out[i] += filtered * gain;
+                }
+                // The filter starts over before it reaches NaN, which would stay in the effects and break everything after it.
+                // The limit is for the level after the gain, as loud samples and a high resonance can be far above 1 before it
+                // TS: !(Math.abs(y1) * Math.max(gain, 1e-9) < 1000), where a NaN gain stays NaN
+                let level = y1.abs() * if gain.is_nan() { gain } else { gain.max(1e-9) };
+                if level.is_nan() || level >= 1000.0 {
+                    x1 = 0.0;
+                    x2 = 0.0;
+                    y1 = 0.0;
+                    y2 = 0.0;
                 }
                 f.x1 = x1;
                 f.x2 = x2;

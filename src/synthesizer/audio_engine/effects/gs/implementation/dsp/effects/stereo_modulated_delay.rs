@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/stereo_modulated_delay.ts
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::stereo_output::StereoOutput;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::SWING_MS;
@@ -24,17 +24,19 @@ pub struct GSStereoModulatedDelay {
 }
 
 impl GSStereoModulatedDelay {
-    /// `reads` is the reads on each line (1 by default in TS).
+    /// `reads` is the reads on each line (1 by default in TS), `band_limited` whether the lines read band-limited
+    /// (`ModulatedDelay`, false by default in TS).
     pub fn new(
         sample_rate: f64,
         memory: &mut DelayMemory,
         reads: usize,
+        band_limited: bool,
         defaults: [u8; 20],
         limits: &'static [(u8, u8)],
     ) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), defaults, limits, &[]);
-        let delay_l = ModulatedDelay::new(sample_rate, memory, reads, LONGEST_MS);
-        let delay_r = ModulatedDelay::new(sample_rate, memory, reads, LONGEST_MS);
+        let delay_l = ModulatedDelay::new(sample_rate, memory, reads, LONGEST_MS, band_limited);
+        let delay_r = ModulatedDelay::new(sample_rate, memory, reads, LONGEST_MS, band_limited);
         Self {
             base,
             lfo: Lfo::new(sample_rate),

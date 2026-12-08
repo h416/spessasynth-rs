@@ -1,11 +1,11 @@
 //! Lo-Fi 2 (`01 73`): per chain `DC blocker -> shaper -> filter -> radio`, plus the noise sources.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/lo_fi_2.ts
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
 use std::sync::LazyLock;
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter, damp_corner};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_pan::MonoPan;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::noise_generator::{NoiseGenerator, set_column_high_pass, set_column_low_pass};
@@ -134,7 +134,7 @@ impl GSLoFi2 {
     pub fn new(sample_rate: f64, _memory: &mut DelayMemory) -> Self {
         // The radio noise: a chaotic map through a one-pole of pole 0.5 at 32 kHz (3.68 kHz), like SCCore.dll
         let mut radio_noise = FirstOrderFilter::new(sample_rate);
-        radio_noise.set_damp(damp_corner(0.5));
+        radio_noise.set_damp_pole(0.5, HARDWARE_RATE);
         let mut effect = Self {
             base: GSEffectBase::new(sample_rate, None, DEFAULTS, LIMITS, &[]),
             mix: MonoMix::new(sample_rate),

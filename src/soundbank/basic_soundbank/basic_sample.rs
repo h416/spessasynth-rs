@@ -14,11 +14,16 @@
 //! TypeScript's `setLinkedSample()` mutates two samples simultaneously, which cannot
 //! be expressed with a single `&mut self`. Implemented at the `BasicSoundBank` level.
 //!
-//! Vorbis compression (`compressSample`) is for SF3 writing and not needed for
-//! midi-to-wav, so it is omitted.
-//! Vorbis decoding (`decode_vorbis_into_audio_data`) is only needed for SF3, which is
-//! outside the scope of this port; it fills the sample with silence.
+//! Vorbis decoding and compression are only needed for SF3, which is outside the scope of this port.
+//!
+//! TS keeps `rawData` and decodes it at the first note. Here the sample is decoded while the bank loads:
+//! `audio_data` is `None` for a sample whose data can't be decoded, and such a sample plays as silence
+//! (TS `getPlayableAudio()` is `undefined`).
+//!
+//! `compressed_data`, `data_overridden` and the methods around them have the shape of the TS 4.4.15 `BasicSample`.
+//! They are kept for the SF2 writer, which the RMIDI writer uses and which does not follow the current TS.
 
+use crate::soundbank::sample_data::decode_raw_data;
 use crate::soundbank::enums::{SampleType, sample_types};
 use crate::utils::loggin::SpessaLog;
 
@@ -69,16 +74,15 @@ pub struct BasicSample {
     pub linked_to: Vec<usize>,
 
     /// Whether the audio data was set externally and cannot be copied back unchanged.
-    /// Equivalent to: protected dataOverridden = true
+    /// Only for the SF2 writer (see the module doc).
     pub data_overridden: bool,
 
     /// Vorbis-compressed audio data (SF3 format).
     /// `None` if the sample is not compressed.
-    /// Equivalent to: protected compressedData?: Uint8Array
+    /// Not in the current TS (see the module doc).
     pub compressed_data: Option<Vec<u8>>,
 
-    /// Decoded float32 PCM audio data.
-    /// Lazily populated on the first call to `get_audio_data()`.
+    /// Decoded float32 PCM audio data. `None` if the sample has no data or it can't be decoded.
     /// Equivalent to: protected audioData?: Float32Array
     pub audio_data: Option<Vec<f32>>,
 }
@@ -135,7 +139,7 @@ impl BasicSample {
     // -----------------------------------------------------------------------
 
     /// Returns `true` if the sample is compressed using vorbis (SF3 format).
-    /// Equivalent to: `public get isCompressed(): boolean`
+    /// Not in the current TS (see the module doc).
     #[inline]
     pub fn is_compressed(&self) -> bool {
         self.compressed_data.is_some()
@@ -197,13 +201,29 @@ impl BasicSample {
         self.compressed_data = None;
     }
 
+    /// Sets the data to a whole audio file, which is decoded to the given length in sample points.
+    /// The sample plays as silence if that fails.
+    ///
+    /// Equivalent to: `setRawData(file, sampleLength)`, then `getPlayableAudio()`
+    pub fn set_raw_data(&mut self, file: &[u8], sample_length: usize) {
+        self.compressed_data = None;
+        self.data_overridden = true;
+        self.audio_data = match decode_raw_data(file, sample_length) {
+            Ok(audio_data) => Some(audio_data),
+            Err(reason) => {
+                SpessaLog::warn(&format!(
+                    "Sample decoding error in \"{}\". It plays as silence. Reason: {reason}",
+                    self.name
+                ));
+                None
+            }
+        };
+    }
+
     /// Sets compressed vorbis data and flags the sample as compressed.
     /// Clears any decoded audio data cache.
     ///
-    /// Equivalent to:
-    /// ```ts
-    /// public setCompressedData(data: Uint8Array)
-    /// ```
+    /// Not in the current TS (see the module doc).
     pub fn set_compressed_data(&mut self, data: Vec<u8>) {
         self.audio_data = None;
         self.compressed_data = Some(data);
@@ -215,10 +235,7 @@ impl BasicSample {
     ///
     /// Ensures audio data is decoded before encoding when vorbis is not used.
     ///
-    /// Equivalent to:
-    /// ```ts
-    /// public getRawData(allowVorbis: boolean): Uint8Array
-    /// ```
+    /// Only for the SF2 writer (see the module doc). The current TS `getRawData()` returns the stored data instead.
     pub fn get_raw_data(&mut self, allow_vorbis: bool) -> Vec<u8> {
         if let Some(ref cd) = self.compressed_data
             && allow_vorbis && !self.data_overridden
@@ -230,10 +247,8 @@ impl BasicSample {
             if self.is_compressed() {
                 self.decode_vorbis_into_audio_data();
             } else {
-                panic!(
-                    "get_raw_data: no audio data available for sample '{}'",
-                    self.name
-                );
+                // A sample that plays as silence is written as one silent point
+                return vec![0, 0];
             }
         }
         self.encode_s16le()
@@ -327,7 +342,7 @@ impl BasicSample {
     /// Encodes the cached audio data as signed 16-bit little-endian PCM bytes.
     /// Panics if `audio_data` is `None` (call `get_audio_data()` first).
     ///
-    /// Equivalent to: `protected encodeS16LE(): IndexedByteArray`
+    /// Only for the SF2 writer (see the module doc).
     pub fn encode_s16le(&self) -> Vec<u8> {
         let data = self
             .audio_data
@@ -357,9 +372,8 @@ impl BasicSample {
     /// SF3 is outside the scope of this port, so this fills the sample with silence
     /// (and warns) instead of decoding.
     ///
-    /// Equivalent to: `protected decodeVorbis(): Float32Array`
+    /// Not in the current TS (see the module doc).
     fn decode_vorbis_into_audio_data(&mut self) {
-        // TS decodes with stbvorbis.decode() here.
         SpessaLog::warn(&format!(
             "decode_vorbis not implemented for sample '{}'. Filling with silence.",
             self.name

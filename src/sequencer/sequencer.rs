@@ -9,6 +9,9 @@
 //!   (update-in-place does not reorder; delete-then-reinsert moves an entry to the end).
 //! - Not ported: `externalMIDIPlayback` (forwarding MIDI to real/virtual hardware) is outside
 //!   the offline MIDI-to-WAV scope; every `sendMIDI*` wrapper only has the internal-synth branch.
+//! - Not ported (API only): `autoNextSong`, and `positionChanges` / `unloadSong`, which handle an event callback that
+//!   seeks, pauses or loads during playback and a song that fails to load. A Rust callback has no access to the
+//!   sequencer, and a failed load panics.
 
 use std::collections::HashMap;
 
@@ -40,6 +43,7 @@ pub struct SpessaSynthSequencer {
     pub retrigger_paused_notes: bool,
 
     /// Loop count. 0 = disabled, u32::MAX = infinite.
+    /// Songs of 0.2 seconds or less never loop, and the count stays as it is for the songs after them.
     /// Equivalent to: loopCount
     pub loop_count: u32,
 
@@ -108,6 +112,10 @@ pub struct SpessaSynthSequencer {
     /// Equivalent to: _songIndex
     pub(crate) song_index: usize,
 
+    /// If the current song is too short to loop (0.2 seconds or less).
+    /// Equivalent to: loopDisabled
+    pub(crate) loop_disabled: bool,
+
     /// Shuffle mode enabled.
     /// Equivalent to: _shuffleMode
     pub(crate) shuffle_mode: bool,
@@ -151,6 +159,7 @@ impl SpessaSynthSequencer {
             midi_port_channel_offset: 0,
             midi_port_channel_offsets: HashMap::new(),
             song_index: 0,
+            loop_disabled: false,
             shuffle_mode: false,
             shuffled_song_indexes: Vec::new(),
             playback_rate: 1.0,
@@ -278,6 +287,10 @@ impl SpessaSynthSequencer {
             SpessaLog::warn("No songs loaded in the sequencer. Ignoring the play call.");
             return;
         }
+        if !self.has_playable_song() {
+            SpessaLog::warn("Every song in the list has a duration of 0. Ignoring the play call.");
+            return;
+        }
         // Reset the time if at end
         if self.current_time() >= self.duration() {
             self.set_current_time(0.0);
@@ -296,6 +309,7 @@ impl SpessaSynthSequencer {
             }
         }
         self.paused_time = None;
+        self.is_finished = false;
     }
 
     /// Pauses the playback.
@@ -403,6 +417,24 @@ impl SpessaSynthSequencer {
             self.song_index
         };
         self.load_new_sequence(index);
+        // A song with a duration of 0 plays like any other and the list goes on after it.
+        // Only a list of nothing but such songs pauses at 0, since it would change songs forever
+        if self.has_playable_song() {
+            return;
+        }
+        self.is_finished = true;
+        if self.paused() {
+            self.paused_time = Some(0.0);
+        } else {
+            self.recalculate_start_time(0.0);
+        }
+        self.pause_internal(true);
+    }
+
+    /// If a song in the list has a duration above 0, so playing the list doesn't change songs forever.
+    /// Equivalent to: get hasPlayableSong()
+    pub(crate) fn has_playable_song(&self) -> bool {
+        self.songs.iter().any(|song| song.duration > 0.0)
     }
 
     /// Shuffles the song indexes.

@@ -6,47 +6,40 @@
 //! Rust has no abstract classes; equivalent logic is expressed as module-level pub functions.
 //! TypeScript's `throw new Error(...)` maps to `Err(String)` in Rust.
 
-use crate::utils::loggin::SpessaLog;
 use crate::utils::riff_chunk::RIFFChunk;
 use crate::utils::byte_functions::string::read_binary_string_indexed;
 
-/// Assembles a DLS parse error message and closes the group log.
+/// Assembles a DLS parse error message.
 /// The caller should return the error as `Err(parsing_error(...))`.
 /// Equivalent to: `DLSVerifier.parsingError(error)`
 pub fn parsing_error(error: &str) -> String {
-    SpessaLog::group_end();
     format!("DLS parse error: {error} The file may be corrupted.")
 }
 
-/// Validates that `chunk.header` matches any of the `expected` values (case-insensitive).
+/// Validates that `chunk.header` matches any of the `expected` values.
 /// Returns `Err` if no match is found.
 /// Equivalent to: `DLSVerifier.verifyHeader(chunk, ...expected)`
 pub fn verify_header(chunk: &RIFFChunk, expected: &[&str]) -> Result<(), String> {
-    let header_lc = chunk.header.to_lowercase();
-    for &exp in expected {
-        if header_lc == exp.to_lowercase() {
-            return Ok(());
-        }
+    if expected.contains(&chunk.header.as_str()) {
+        return Ok(());
     }
     let expected_str = expected.join(", or ");
     Err(parsing_error(&format!(
-        "Invalid DLS chunk header! Expected \"{expected_str}\" got \"{header_lc}\""
+        "Invalid DLS chunk header! Expected \"{expected_str}\" got \"{}\"",
+        chunk.header
     )))
 }
 
-/// Validates that `text` matches any of the `expected` values (case-insensitive).
+/// Validates that `text` matches any of the `expected` values.
 /// Returns `Err` if no match is found.
 /// Equivalent to: `DLSVerifier.verifyText(text, ...expected)`
 pub fn verify_text(text: &str, expected: &[&str]) -> Result<(), String> {
-    let text_lc = text.to_lowercase();
-    for &exp in expected {
-        if text_lc == exp.to_lowercase() {
-            return Ok(());
-        }
+    if expected.contains(&text) {
+        return Ok(());
     }
     let expected_str = expected.join(", or ");
     Err(parsing_error(&format!(
-        "FourCC error: Expected \"{expected_str}\" got \"{text_lc}\""
+        "FourCC error: Expected \"{expected_str}\" got \"{text}\""
     )))
 }
 
@@ -148,17 +141,17 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_header_case_insensitive() {
+    fn test_verify_header_case_sensitive() {
         // matches even if chunk.header is uppercase
         let chunk = make_chunk("RIFF", &[]);
-        assert!(verify_header(&chunk, &["riff"]).is_ok());
+        assert!(verify_header(&chunk, &["riff"]).is_err());
     }
 
     #[test]
-    fn test_verify_header_expected_case_insensitive() {
+    fn test_verify_header_expected_case_sensitive() {
         // matches even if expected is uppercase and chunk.header is lowercase
         let chunk = make_chunk("list", &[]);
-        assert!(verify_header(&chunk, &["LIST"]).is_ok());
+        assert!(verify_header(&chunk, &["LIST"]).is_err());
     }
 
     #[test]
@@ -209,13 +202,13 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_text_case_insensitive_text_lower() {
-        assert!(verify_text("dls ", &["DLS "]).is_ok());
+    fn test_verify_text_case_sensitive_text_lower() {
+        assert!(verify_text("dls ", &["DLS "]).is_err());
     }
 
     #[test]
-    fn test_verify_text_case_insensitive_expected_lower() {
-        assert!(verify_text("DLS ", &["dls "]).is_ok());
+    fn test_verify_text_case_sensitive_expected_lower() {
+        assert!(verify_text("DLS ", &["dls "]).is_err());
     }
 
     #[test]

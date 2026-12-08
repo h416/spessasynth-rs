@@ -1,7 +1,8 @@
 //! One channel of the Enhancer: the input plus a copy of itself high passed twice.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/enhancer.ts
 
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::DC_BLOCKER_HZ;
 
 /// The corners of the two high passes in the wet path.
 const HIGH_PASS_A_HZ: f64 = 6577.0;

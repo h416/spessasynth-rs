@@ -1,8 +1,10 @@
 //! The default implementation of a single XG effect block.
 //! Ported from: src/synthesizer/audio_engine/effects/xg/implementation/effect.ts
 
-use super::dsp::effect_processor::DefaultXGEffectProcessor;
-use super::dsp::xg_dsp_program::get_memory_size;
+use super::dsp::effect_list::xg_effect_types;
+use super::dsp::enums::XGBlock;
+use super::dsp::xg_effect::{PARAMETER_COUNT, XGEffect};
+use crate::synthesizer::audio_engine::effects::dsp::delay_memory::DelayMemory;
 
 /// A snapshot of an XG effect block.
 /// Equivalent to: interface XGEffectBlockSnapshot
@@ -18,69 +20,76 @@ pub struct XGEffectBlockSnapshot {
 ///
 /// This struct represents a single XG effect block.
 /// Each block contains a specific processor and may be an insertion or system effect.
-///
-/// The block owns the delay memory that all of its processors share (only one runs at a time).
+/// This struct does the mixing and routing of the effect.
 ///
 /// Equivalent to: abstract class DefaultXGEffect
 pub struct DefaultXGEffect {
-    /// The currently used processor: an index into `effect_map`, None for the fallback.
-    processor: Option<usize>,
+    /// The output of the current type, filled by `run`.
     pub output_left: Vec<f32>,
     pub output_right: Vec<f32>,
-    /// The list of effects available in this block (effect type, processor), in map order.
-    effect_map: Vec<(u16, Box<dyn DefaultXGEffectProcessor>)>,
-    fallback_processor: Box<dyn DefaultXGEffectProcessor>,
+    /// The types of this block (effect type, processor).
+    effects: Vec<(u16, Box<dyn XGEffect>)>,
+    /// The type that runs if the selected one and its basic type (LSB 0) are missing, an index into `effects`.
+    fallback: usize,
+    /// The current type, an index into `effects`.
+    effect: usize,
     default_type: u16,
     r#type: u16,
-    /// The delay memory shared by all processors of this block.
-    memory: Vec<f32>,
+    /// If a parameter was changed since the type was loaded.
+    edited: bool,
+    /// The first parameter (0-based) this block ignores. In TS the chorus block overrides `setParameter` for this,
+    /// which `applySnapshot` calls too.
+    ignored_parameters: i32,
 }
 
 impl DefaultXGEffect {
     /// Initializes the new XG effect block.
-    /// - `effect_map`: all the processors of the block, keyed by effect type.
-    /// - `fallback_processor`: the fallback processor in case the real processor is missing.
-    /// - `default_type`: the default effect type.
+    /// - `block`: The kind of this block.
+    /// - `default_type`: The default effect type.
+    /// - `fallback_type`: The type that runs in case the selected one is missing.
+    /// - `ignored_parameters`: The first parameter (0-based) this block ignores, 16 for none.
     pub fn new(
-        effect_map: Vec<(u16, Box<dyn DefaultXGEffectProcessor>)>,
-        fallback_processor: Box<dyn DefaultXGEffectProcessor>,
+        block: XGBlock,
         default_type: u16,
+        fallback_type: u16,
+        ignored_parameters: i32,
         sample_rate: f64,
         max_buffer_size: usize,
     ) -> Self {
-        // Only one processor runs at a time,
-        // So they all share one delay memory.
-        let mut memory_length = get_memory_size(sample_rate, fallback_processor.memory_size());
-        for (_, processor) in &effect_map {
-            memory_length = memory_length.max(get_memory_size(sample_rate, processor.memory_size()));
-        }
-        let processor = effect_map.iter().position(|(t, _)| *t == default_type);
+        // Only one type runs at a time, so they all share one delay memory
+        let mut memory = DelayMemory::new();
+        let effects: Vec<(u16, Box<dyn XGEffect>)> = xg_effect_types(block)
+            .into_iter()
+            .map(|(effect_type, constructor)| (effect_type, constructor(sample_rate, &mut memory, block)))
+            .collect();
+        let find = |effect_type: u16| {
+            effects
+                .iter()
+                .position(|(t, _)| *t == effect_type)
+                .expect("The default and fallback types are in the block's list")
+        };
+        let fallback = find(fallback_type);
+        let effect = find(default_type);
         Self {
-            processor,
             output_left: vec![0.0; max_buffer_size],
             output_right: vec![0.0; max_buffer_size],
-            effect_map,
-            fallback_processor,
+            effects,
+            fallback,
+            effect,
             default_type,
             r#type: default_type,
-            memory: vec![0.0; memory_length],
+            edited: false,
+            ignored_parameters,
         }
-    }
-
-    fn find(&self, effect_type: u16) -> Option<usize> {
-        self.effect_map.iter().position(|(t, _)| *t == effect_type)
     }
 
     /// Sets the type of the processor.
-    /// Per XG spec, BASIC EFFECT (LSB = 0) is used if the exact match is missing.
     pub fn set_type(&mut self, effect_type: u16) {
-        self.r#type = effect_type;
-        self.processor = self.find(effect_type).or_else(|| self.find(effect_type & 0xff_00));
-        let memory = &mut self.memory;
-        match self.processor {
-            Some(i) => self.effect_map[i].1.reset(memory),
-            None => self.fallback_processor.reset(memory),
+        // The MU2000 ignores a select of the type it already has, unless its parameters were edited
+        if effect_type == self.r#type && !self.edited {
+            return;
         }
+        self.load(effect_type);
     }
 
     /// Gets the current 16-bit type of the processor.
@@ -90,60 +99,72 @@ impl DefaultXGEffect {
 
     /// Resets this block to default values, including the processor type.
     pub fn reset(&mut self) {
-        self.set_type(self.default_type);
+        self.load(self.default_type);
     }
 
     /// Sets the given effect parameter to the given value.
     pub fn set_parameter(&mut self, param: i32, value: i32) {
-        self.processor_mut().set_parameter(param, value);
-    }
-
-    fn processor_mut(&mut self) -> &mut dyn DefaultXGEffectProcessor {
-        match self.processor {
-            Some(i) => self.effect_map[i].1.as_mut(),
-            None => self.fallback_processor.as_mut(),
+        if param >= self.ignored_parameters {
+            return;
+        }
+        // The MU2000 does not count writing the current value as an edit
+        if self.effects[self.effect].1.set_parameter(param, value) {
+            self.edited = true;
         }
     }
 
-    fn processor_ref(&self) -> &dyn DefaultXGEffectProcessor {
-        match self.processor {
-            Some(i) => self.effect_map[i].1.as_ref(),
-            None => self.fallback_processor.as_ref(),
+    pub fn get_snapshot(&self) -> XGEffectBlockSnapshot {
+        XGEffectBlockSnapshot { r#type: self.r#type, params: self.effects[self.effect].1.get_snapshot() }
+    }
+
+    pub fn apply_snapshot(&mut self, snapshot: &XGEffectBlockSnapshot) {
+        self.load(snapshot.r#type);
+        for i in 0..PARAMETER_COUNT {
+            self.set_parameter(i as i32, snapshot.params[i] as i32);
         }
     }
 
-    /// Runs the current processor into the block's own output buffers.
-    /// Equivalent to: this.processor.process(inputLeft, inputRight, this.outputLeft, this.outputRight, sampleCount, isInsertion)
-    pub fn process_processor(
+    /// Clears what the current type was playing, its parameters stay.
+    pub fn clear(&mut self) {
+        self.effects[self.effect].1.clear();
+    }
+
+    /// Runs the current type into the output buffers of this block.
+    /// `insertion_connection` is true if the output is the dry and the wet signal (the Dry/Wet parameter), false if it is
+    /// the wet signal only.
+    pub fn run(
         &mut self,
         input_left: &[f32],
         input_right: &[f32],
         sample_count: usize,
-        is_insertion: bool,
+        insertion_connection: bool,
     ) {
-        let processor: &mut dyn DefaultXGEffectProcessor = match self.processor {
-            Some(i) => self.effect_map[i].1.as_mut(),
-            None => self.fallback_processor.as_mut(),
-        };
-        processor.process(
-            &mut self.memory,
+        self.effects[self.effect].1.process(
             input_left,
             input_right,
             &mut self.output_left,
             &mut self.output_right,
             sample_count,
-            is_insertion,
+            insertion_connection,
         );
     }
 
-    pub fn get_snapshot(&self) -> XGEffectBlockSnapshot {
-        XGEffectBlockSnapshot { r#type: self.r#type, params: self.processor_ref().get_snapshot() }
+    /// Runs the current type in the insertion connection, replacing the input with its output.
+    pub fn insert(&mut self, input_left: &mut [f32], input_right: &mut [f32], sample_count: usize) {
+        self.run(input_left, input_right, sample_count, true);
+        input_left[..sample_count].copy_from_slice(&self.output_left[..sample_count]);
+        input_right[..sample_count].copy_from_slice(&self.output_right[..sample_count]);
     }
 
-    pub fn apply_snapshot(&mut self, snapshot: &XGEffectBlockSnapshot) {
-        self.set_type(snapshot.r#type);
-        for i in 0..16 {
-            self.set_parameter(i as i32, snapshot.params[i] as i32);
-        }
+    /// Switches to a type with its defaults and an empty memory.
+    fn load(&mut self, effect_type: u16) {
+        self.r#type = effect_type;
+        // Per the XG spec, a missing type uses its basic one (LSB 0)
+        let find = |effect_type: u16| self.effects.iter().position(|(t, _)| *t == effect_type);
+        self.effect = find(effect_type)
+            .or_else(|| find(effect_type & 0xff_00))
+            .unwrap_or(self.fallback);
+        self.effects[self.effect].1.reset();
+        self.edited = false;
     }
 }

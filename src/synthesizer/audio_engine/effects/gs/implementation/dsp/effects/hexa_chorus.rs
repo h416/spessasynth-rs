@@ -2,7 +2,7 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/effects/hexa_chorus.ts
 
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::mono_mix::MonoMix;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::stereo_output::StereoOutput;
@@ -46,7 +46,7 @@ impl GSHexaChorus {
     pub fn new(sample_rate: f64, memory: &mut DelayMemory) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), DEFAULTS, LIMITS, MINIMUMS);
         // 100 ms of pre delay plus 5 x 20 ms of deviation
-        let mut delay = ModulatedDelay::new(sample_rate, memory, 2 * TAPS, 200.0 + SWING_MS);
+        let mut delay = ModulatedDelay::new(sample_rate, memory, 2 * TAPS, 200.0 + SWING_MS, false);
         for tap in 0..TAPS {
             delay.set_phase(tap, tap as f64 * 60.0);
             delay.set_phase(tap + TAPS, tap as f64 * 60.0);

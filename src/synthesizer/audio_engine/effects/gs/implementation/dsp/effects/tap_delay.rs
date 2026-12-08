@@ -49,9 +49,8 @@ impl GSTapDelay {
         time_parameters: &'static [u8],
     ) -> Self {
         let base = GSEffectBase::new(sample_rate, Some(memory), defaults, &[], &[]);
-        let mut delay = Delay::new(sample_rate, memory, 2 * taps, 1000.0);
-        // The right output's tap 1 is the line's own timing
-        delay.set_feedback_tap(taps);
+        // The right output's tap 1 is the line's own timing, so it feeds back
+        let mut delay = Delay::new(sample_rate, memory, 2 * taps, 1000.0, taps);
         Self {
             base,
             kind,

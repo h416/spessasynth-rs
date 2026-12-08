@@ -13,11 +13,23 @@ use crate::utils::byte_functions::little_endian::read_little_endian;
 use crate::utils::indexed_array::IndexedByteArray;
 use crate::utils::loggin::SpessaLog;
 use crate::utils::riff_chunk::RIFFChunk;
-use crate::utils::byte_functions::string::read_binary_string_indexed;
+use crate::utils::byte_functions::string::{read_binary_string, read_binary_string_indexed};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RMIDI (RIFF MIDI) container parsing
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Skips the zeros that some files have between or after their chunks.
+/// Returns if a whole chunk header follows.
+/// Equivalent to: skipZeros(data)
+fn skip_zeros(data: &mut IndexedByteArray) -> bool {
+    while data.current_index < data.len() && data[data.current_index] == 0 {
+        data.current_index += 1;
+    }
+    // A RIFS header has a 64-bit size
+    let header_size = if read_binary_string(data, 4, data.current_index) == "RIFS" { 12 } else { 8 };
+    data.current_index + header_size <= data.len()
+}
 
 /// Loads a RIFF MIDI File (RMIDI) from given binary data.
 ///
@@ -62,20 +74,30 @@ pub fn parse_rmidi_internal(
     let mut dbnk: Option<u32> = None;
 
     // Scan remaining RMIDI chunks for embedded sound banks and INFO metadata.
-    while binary_data.current_index < binary_data.len() {
+    while skip_zeros(binary_data) {
         let start_index = binary_data.current_index;
-        let mut current_chunk = RIFFChunk::read(binary_data, false, true);
+        // An SFe bank written with 64-bit sizes (RIFS) has a 12-byte header
+        let rf64 = read_binary_string(binary_data, 4, start_index) == "RIFS";
+        let mut current_chunk = RIFFChunk::read(binary_data, rf64, true);
+        // A name with a zero byte in it can't be written back
+        if current_chunk.header.chars().count() != 4 {
+            SpessaLog::warn(&format!(
+                "Skipping a chunk with an invalid name: \"{}\"",
+                current_chunk.header
+            ));
+            continue;
+        }
 
-        if current_chunk.header == "RIFF" {
+        if current_chunk.header == "RIFF" || current_chunk.header == "RIFS" {
             // The embedded chunk type is the first 4 bytes of the chunk data.
-            let chunk_type =
-                read_binary_string_indexed(&mut current_chunk.data, 4).to_lowercase();
+            let chunk_type = read_binary_string_indexed(&mut current_chunk.data, 4);
 
-            // An SFe bank in a RIFF form is "sfen" (the tracker modules embed one)
+            // An SFe bank in a RIFF form is "SFe4" (the tracker modules embed one)
             if chunk_type == "sfbk"
                 || chunk_type == "sfpk"
+                || chunk_type == "SFe4"
                 || chunk_type == "sfen"
-                || chunk_type == "dls "
+                || chunk_type == "DLS "
             {
                 SpessaLog::info("Found embedded soundbank!");
                 // Extract the complete embedded RIFF chunk bytes (header included).
@@ -83,7 +105,7 @@ pub fn parse_rmidi_internal(
                     .min(binary_data.len());
                 output_midi.embedded_sound_bank =
                     Some(binary_data.slice(start_index, end).to_vec());
-                if chunk_type == "dls " {
+                if chunk_type == "DLS " {
                     // Assume bank offset of 0 by default. If we find any bank selects, then the
                     // offset is 1.
                     output_midi.is_dls_rmidi = true;
@@ -101,8 +123,16 @@ pub fn parse_rmidi_internal(
             if list_type == "INFO" {
                 SpessaLog::info("Found RMIDI INFO chunk!");
                 // Iterate sub-chunks inside the INFO list.
-                while current_chunk.data.current_index < current_chunk.data.len() {
+                // The size can claim more than the file has, the data ends with the file
+                while skip_zeros(&mut current_chunk.data) {
                     let info_chunk = RIFFChunk::read(&mut current_chunk.data, false, true);
+                    if info_chunk.header.chars().count() != 4 {
+                        SpessaLog::warn(&format!(
+                            "Skipping an RMIDI Info chunk with an invalid name: \"{}\"",
+                            info_chunk.header
+                        ));
+                        continue;
+                    }
                     let info_data: Vec<u8> = info_chunk.data.to_vec();
 
                     let header_typed = RMIDInfoFourCC::from_str(&info_chunk.header);

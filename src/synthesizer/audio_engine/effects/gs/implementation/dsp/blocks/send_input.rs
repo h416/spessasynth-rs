@@ -1,7 +1,8 @@
 //! The input stage of the GS system effects (reverb, chorus, delay).
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/send_input.ts
 
-use super::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::{DC_BLOCKER_HZ, HARDWARE_RATE};
 
 /// The system effects' LEVEL is a gain over 64, so 64 is unity and 127 almost doubles.
 pub const LEVEL_UNITY: f64 = 64.0;
@@ -32,7 +33,7 @@ impl SendInput {
         if value <= 0.0 {
             self.low_pass.set_off();
         } else {
-            self.low_pass.set_damp_pole(value.min(7.0) / 8.0);
+            self.low_pass.set_damp_pole(value.min(7.0) / 8.0, HARDWARE_RATE);
         }
     }
 

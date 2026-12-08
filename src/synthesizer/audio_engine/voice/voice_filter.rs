@@ -173,7 +173,10 @@ impl VoiceFilter {
     /// Equivalent to: computeCoefficients(cutoffCents)
     fn compute_coefficients(&mut self, cutoff_cents: i32) {
         let q_cb = self.resonance_cb as f64;
-        let mut cutoff_hz = abs_cents_to_hz(cutoff_cents);
+        // Far below the audible range, the filter would turn its old output into a thump or a growing offset.
+        // So the response stays at 1500 cents (20 Hz) and only its gain falls
+        let gain_below = 1.0f64.min(2f64.powf((cutoff_cents as f64 - 1500.0) / 1200.0));
+        let mut cutoff_hz = abs_cents_to_hz(cutoff_cents.max(1500));
 
         // Fix cutoff on low sample rates
         cutoff_hz = cutoff_hz.min(self.max_cutoff);
@@ -200,7 +203,7 @@ impl VoiceFilter {
             }
             2 => {
                 // Bandpass with constant skirt gain, w * s / D peaks at Q
-                let b0 = w.sin() / 2.0;
+                let b0 = (w.sin() / 2.0) * gain_below;
                 (b0, 0.0, -b0)
             }
             3 => {
@@ -214,7 +217,7 @@ impl VoiceFilter {
             }
             _ => {
                 // SF2 lowpass, w^2 / D
-                let b1 = 1.0 - cosw;
+                let b1 = (1.0 - cosw) * gain_below * gain_below;
                 let b0 = b1 / 2.0;
                 (b0, b1, b0)
             }

@@ -3,7 +3,8 @@
 
 use super::guitar_multi::{GSMulti, MULTI_WAH_GAIN, MultiCompressor, MultiDelay, MultiEq, MultiModulation};
 use super::prelude::*;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::first_order_filter::{DC_BLOCKER_HZ, FirstOrderFilter};
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::DC_BLOCKER_HZ;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::wah::Wah;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::{modulation_depth, rate1};
 

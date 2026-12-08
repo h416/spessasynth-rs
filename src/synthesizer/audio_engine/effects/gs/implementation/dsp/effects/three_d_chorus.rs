@@ -3,7 +3,7 @@
 
 use super::prelude::*;
 use super::three_d_stage_effect::GSThreeDStageEffect;
-use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::lfo::Lfo;
+use crate::synthesizer::audio_engine::effects::dsp::lfo::Lfo;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::blocks::modulated_delay::ModulatedDelay;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::conversion::{SWING_MS, modulation_depth, pre_delay, rate1};
 
@@ -28,7 +28,7 @@ impl GSThreeDChorus {
         let stage = GSThreeDStageEffect::new(sample_rate, memory, DEFAULTS);
         // Reads: the two voices for the right output, then the same one sample earlier for the left output
         // The line holds the 100 ms pre delay and the swing, with a ms to spare
-        let voices = ModulatedDelay::new(sample_rate, memory, 4, 101.0 + SWING_MS);
+        let voices = ModulatedDelay::new(sample_rate, memory, 4, 101.0 + SWING_MS, false);
         let mut effect = Self {
             stage,
             lfo: Lfo::new(sample_rate),

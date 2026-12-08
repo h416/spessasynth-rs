@@ -13,7 +13,7 @@ use crate::synthesizer::audio_engine::channel::controller_matrix::MatrixSystem;
 use crate::synthesizer::audio_engine::channel::midi_channel::DrumLocks;
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::js_round;
 use crate::synthesizer::audio_engine::system_exclusive::system_exclusive::{
-    sys_ex_logging, sys_ex_not_recognized,
+    byte_at, sys_ex_logging, sys_ex_not_recognized,
 };
 use crate::synthesizer::audio_engine::synthesizer_core::SynthesizerCore;
 use crate::synthesizer::types::{
@@ -22,7 +22,7 @@ use crate::synthesizer::types::{
 use crate::soundbank::types::MIDISystem;
 use crate::utils::loggin::{spessa_synth_info, SpessaLog};
 use crate::utils::byte_functions::string::read_binary_string;
-use crate::midi::midi_tools::sysex_data::{DEFAULT_GS_DRUM_MAP, MELODIC_MAP};
+use crate::midi::midi_tools::sysex_data::{DEFAULT_GS_DRUM_MAP, MELODIC_MAP, is_whole_parameter_message};
 use crate::midi::drum_parameters::UserDrumSetParameterChange;
 
 impl SynthesizerCore {
@@ -32,8 +32,13 @@ impl SynthesizerCore {
         // Mutable copy: a1 === 0x50 (BLOCK B) adds 16 to reach the second bank of channels.
         let mut channel_offset = channel_offset;
         // 0x12: DT1 (Device Transmit)
-        if syx[3] != 0x12 {
+        if syx.get(3) != Some(&0x12) {
             sys_ex_not_recognized(syx, "Roland GS");
+            return;
+        }
+        // A cut off message would set F7 or nothing as its value, or read keys past the 128 there are
+        if !is_whole_parameter_message(syx, 4) {
+            SpessaLog::gs_fail("System Exclusive", syx, "Cut off.");
             return;
         }
 
@@ -45,7 +50,7 @@ impl SynthesizerCore {
 
                 // GM only receives the mode messages (GS reset and GS exit)
                 if self.midi_parameters.system == MIDISystem::Gm {
-                    let data = message_value.min(127);
+                    let data = message_value;
                     let system_mode_set =
                         syx[4] == 0 && syx[5] == 0 && syx[6] == 0x7f && (data == 0x00 || data == 0x01);
                     let gs_mode_set = syx[4] == 0x40 && syx[5] == 0x00 && syx[6] == 0x7f;
@@ -104,7 +109,7 @@ impl SynthesizerCore {
                                     midi_controllers::BANK_SELECT,
                                     message_value,
                                 );
-                                self.program_change_channel(channel, syx[8]);
+                                self.program_change_channel(channel, byte_at(syx, 8));
                             }
 
                             0x02 => {
@@ -287,7 +292,7 @@ impl SynthesizerCore {
                                 // Per-channel fine tune.
                                 // 14-bit value (0-16383) centered at 8192;
                                 // cents = (tune - 8192) / 81.92.
-                                let tune = ((message_value as i32) << 7) | syx[8] as i32;
+                                let tune = ((message_value as i32) << 7) | byte_at(syx, 8) as i32;
                                 let cents = (tune as f64 - 8192.0) / 81.92;
                                 self.midi_channels[channel]
                                     .set_midi_parameter(ChannelMidiParameterValue::FineTune(cents));
@@ -426,7 +431,7 @@ impl SynthesizerCore {
                             return;
                         }
 
-                        let data = message_value.min(127);
+                        let data = message_value;
                         let a3 = syx[6];
                         let source = (a3 >> 4) as usize;
                         let destination = (a3 & 0x0f) as usize;
@@ -487,9 +492,9 @@ impl SynthesizerCore {
                                 // A 16-bit value assembled from four nibbles
                                 // (syx[7..=10]); cents = (tune - 1024) / 10.
                                 let tune = ((message_value as i32) << 12)
-                                    | ((syx[8] as i32) << 8)
-                                    | ((syx[9] as i32) << 4)
-                                    | syx[10] as i32;
+                                    | ((byte_at(syx, 8) as i32) << 8)
+                                    | ((byte_at(syx, 9) as i32) << 4)
+                                    | byte_at(syx, 10) as i32;
                                 let cents = (tune as f64 - 1024.0) / 10.0;
                                 spessa_synth_info(&format!(
                                     "Roland GS Master Tune: {} cents with: {:02X?}",
@@ -573,7 +578,7 @@ impl SynthesizerCore {
                             return;
                         }
                         let a3 = syx[6];
-                        let data = syx[7].min(127);
+                        let data = syx[7];
                         if !self.gs_equalizer_processor.set_parameter(a3, data) {
                             SpessaLog::gs_fail("Equalizer", &[a3], "");
                             return;
@@ -590,7 +595,7 @@ impl SynthesizerCore {
                             return;
                         }
                         let addr3 = syx[6];
-                        let data = syx[7].min(127);
+                        let data = syx[7];
 
                         if addr3 >= 0x03 && addr3 <= 0x16 {
                             self.gs_insertion_block.set_parameter(addr3 - 0x03, data);
@@ -892,9 +897,18 @@ impl SynthesizerCore {
                     // 51 means BLOCK B (+16 channels)
                     // Testcase: 95043-2.KYC.mid
                     self.handle_gs_drum_setup(syx);
+                } else if (syx[4] == 0x21 || syx[4] == 0x29)
+                    && (syx[5] >> 4) as usize >= self.sound_bank_manager.user_drum_sets.len()
+                {
+                    // The address allows User Drum sets 0 to 7, but the Sound Canvas only has two (programs 65 and 66)
+                    SpessaLog::gs_fail(
+                        "User Drum set",
+                        syx,
+                        &format!("Invalid set {}", syx[5] >> 4),
+                    );
                 } else if syx[4] == 0x21 {
                     // User Drum Set
-                    self.handle_user_drum(syx[5], syx[6], syx[7].min(127), syx);
+                    self.handle_user_drum(syx[5], syx[6], syx[7], syx);
                 } else if syx[4] == 0x29 {
                     // User Drum Set Bulk Dump
                     self.handle_user_drum_bulk_dump(syx);
@@ -1012,7 +1026,8 @@ impl SynthesizerCore {
     /// Equivalent to: the `a1 === 0x29` branch of rolandSystemExclusive
     fn handle_user_drum_bulk_dump(&mut self, syx: &[u8]) {
         let a2 = syx[5];
-        let data_length = syx.len().saturating_sub(9);
+        // One byte for each key
+        let data_length = syx.len().saturating_sub(9).min(128);
         spessa_synth_info(&format!(
             "User Drum Set Bulk Dump detected! Keys: {}",
             data_length
@@ -1053,8 +1068,12 @@ impl SynthesizerCore {
             0x9 => 0xb,
             // Drum numbers increase so source note
             0xa => 0xc,
-            // 16 chars, seems to be a name (spec is wrong? says 12)
-            0xb => 0,
+            0xb => {
+                // 16 chars, seems to be a name (spec is wrong? says 12)
+                // The name belongs to the whole set, so it is handled once and not for every key
+                self.handle_user_drum(a2 & 0xf0, 0, 0, syx);
+                return;
+            }
             _ => {
                 sys_ex_not_recognized(syx, "User Drum Bulk Dump System Exclusive");
                 return;
@@ -1077,7 +1096,7 @@ impl SynthesizerCore {
         let a2 = syx[5];
         let a3 = syx[6];
         // Sanity check
-        let data = syx[7].min(127);
+        let data = syx[7];
         // In gs, the map is offset by the default (e.g. 1)
         // So 0 means drum map 1, 1 means drum map 1, etc.
         let map = (a2 >> 4) + DEFAULT_GS_DRUM_MAP;

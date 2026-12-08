@@ -2,7 +2,6 @@
 //! purpose: parses a soundfont2 and sfe 4 file into a BasicSoundBank.
 //! Ported from: src/soundbank/soundfont/read/soundfont.ts
 
-use crate::soundbank::basic_soundbank::basic_sample::BasicSample;
 use crate::soundbank::basic_soundbank::basic_soundbank::BasicSoundBank;
 use crate::soundbank::basic_soundbank::modulator::MOD_BYTE_SIZE;
 use crate::soundbank::soundfont::read::curves::read_curves;
@@ -13,7 +12,7 @@ use crate::soundbank::soundfont::read::instruments::read_instruments;
 use crate::soundbank::soundfont::read::modulators::read_modulators;
 use crate::soundbank::soundfont::read::preset_zones::apply_preset_zones;
 use crate::soundbank::soundfont::read::presets::read_presets;
-use crate::soundbank::soundfont::read::samples::{SmplData, SoundFontSample, read_samples};
+use crate::soundbank::soundfont::read::samples::read_samples;
 use crate::soundbank::soundfont::read::zones::read_zone_indexes;
 use crate::soundbank::types::SF2VersionTag;
 use crate::utils::indexed_array::IndexedByteArray;
@@ -44,106 +43,59 @@ struct XChunks {
 // Private helpers: verify_header, verify_text
 // ---------------------------------------------------------------------------
 
-/// Panics with a descriptive error if `chunk.header` does not match `expected` (case-insensitive).
+/// Panics with a descriptive error if `chunk.header` does not match `expected`.
 /// Equivalent to: protected verifyHeader(chunk, expected)
 fn verify_header(chunk: &RIFFChunk, expected: &str) {
-    if chunk.header.to_lowercase() != expected.to_lowercase() {
+    if chunk.header != expected {
         panic!(
             "SF parsing error: Invalid chunk header! Expected \"{}\" got \"{}\". \
              The file may be corrupted.",
-            expected.to_lowercase(),
-            chunk.header.to_lowercase()
+            expected, chunk.header
         );
     }
 }
 
-/// Panics with a descriptive error if `text` does not match `expected` (case-insensitive).
+/// Panics with a descriptive error if `text` does not match `expected`.
 /// Equivalent to: protected verifyText(text, expected)
 fn verify_text(text: &str, expected: &str) {
-    if text.to_lowercase() != expected.to_lowercase() {
+    if text != expected {
         panic!(
             "SF parsing error: Invalid FourCC: Expected \"{}\" got \"{}\". \
              The file may be corrupted.",
-            expected.to_lowercase(),
-            text.to_lowercase()
+            expected, text
         );
     }
 }
 
-/// Panics with a descriptive error if `text` is not one of `expected` (case-insensitive).
+/// Panics with a descriptive error if `text` is not one of `expected`.
 /// Equivalent to: protected verifyTexts(text, expected)
 fn verify_texts(text: &str, expected: &[&str]) {
-    if !expected.contains(&text.to_lowercase().as_str()) {
+    if !expected.contains(&text) {
         SpessaLog::group_end();
         let list: Vec<String> = expected.iter().map(|s| format!("\"{s}\"")).collect();
         panic!(
             "SF parsing error: Invalid FourCC: Expected {} but got \"{}\". \
              The file may be corrupted.",
             list.join(", "),
-            text.to_lowercase()
+            text
         );
     }
-}
-
-// ---------------------------------------------------------------------------
-// Private helpers: type conversions
-// ---------------------------------------------------------------------------
-
-/// Converts a `SoundFontSample` into a `BasicSample`, transferring audio / compressed data.
-///
-/// - SF3 (compressed): calls `get_raw_data(true)` → `set_compressed_data`
-/// - SF2 / SF2Pack: calls `get_audio_data()` → `set_audio_data`
-/// - Loop points are clamped to `u32` (negative values → 0).
-fn soundfont_sample_to_basic_sample(mut sfs: SoundFontSample) -> BasicSample {
-    let loop_start = if sfs.loop_start < 0 {
-        0u32
-    } else {
-        sfs.loop_start as u32
-    };
-    let loop_end = if sfs.loop_end < 0 {
-        0u32
-    } else {
-        sfs.loop_end as u32
-    };
-
-    let mut bs = BasicSample::new(
-        sfs.name.clone(),
-        sfs.sample_rate,
-        sfs.original_key,
-        sfs.pitch_correction,
-        sfs.sample_type,
-        loop_start,
-        loop_end,
-    );
-    bs.linked_sample_idx = sfs.linked_sample_idx;
-    bs.linked_to = sfs.linked_to.clone();
-
-    if sfs.is_compressed() {
-        bs.set_compressed_data(sfs.get_raw_data(true));
-    } else {
-        match sfs.get_audio_data() {
-            Ok(audio) => bs.set_audio_data(audio, sfs.sample_rate),
-            Err(_) => bs.set_audio_data(vec![0.0], sfs.sample_rate),
-        }
-    }
-    bs
 }
 
 // ---------------------------------------------------------------------------
 // parse_sound_font2
 // ---------------------------------------------------------------------------
 
-/// Parses a SoundFont2 (`.sf2` / `.sf3`) or SF-Enhanced (`.sfe`, 64-bit "RIFS") binary
-/// into a `BasicSoundBank`.
+/// Parses a SoundFont2 (`.sf2` / `.sf3`) or SFe 4 (`.sfe`, type "SFe4") binary into a `BasicSoundBank`.
+/// The chunk sizes are 64-bit in a "RIFS" file. A bank of the SFE Team's format ("sfen") is read as SF2.
 ///
 /// `.sf2pack` (vorbis-compressed smpl) is out of scope (like SF3) and panics.
-/// TS also passes `sfe` to set `BasicSoundBank.type` ("sfe" / "sf2"); this port has no
-/// `type` field (it does not affect rendering), so the flag is not taken.
+/// This port has no `BasicSoundBank.type` ("sfe" / "sf2"), it does not affect rendering.
 ///
 /// # Panics
 /// Panics on malformed RIFF structure, unrecognised FourCC, or corrupted data.
 ///
-/// Equivalent to: `new SoundFont2(arrayBuffer, sfe)` constructor
+/// Equivalent to: `new SoundFont2(arrayBuffer, options)` constructor
 pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
     let mut main_file_array = IndexedByteArray::from_vec(data);
     let mut bank = BasicSoundBank::new();
@@ -154,9 +106,9 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
 
     // ── Main RIFF chunk ──────────────────────────────────────────────────────
     // Read RIFF header
-    let four_cc = read_binary_string(&main_file_array, 4, 0).to_lowercase();
-    verify_texts(&four_cc, &["riff", "rifs"]);
-    let rf64 = four_cc == "rifs";
+    let four_cc = read_binary_string(&main_file_array, 4, 0);
+    verify_texts(&four_cc, &["RIFF", "RIFS"]);
+    let rf64 = four_cc == "RIFS";
     if rf64 {
         SpessaLog::info("RIFF64 Detected!");
     }
@@ -164,43 +116,45 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
     // Read the main chunk (don't verify as we just did)
     RIFFChunk::read(&mut main_file_array, rf64, false);
 
-    let type_str = read_binary_string_indexed(&mut main_file_array, 4).to_lowercase();
-    verify_texts(&type_str, &["sfbk", "sfpk", "sfen"]);
-    // 64-bit chunk sizes (RIFS) are only defined for SFe (SFe 4.0, section 3.1)
-    if rf64 && type_str != "sfen" {
-        panic!("Expected 'sfen' in a 'RIFS' file, got '{}'", type_str);
-    }
+    let type_str = read_binary_string_indexed(&mut main_file_array, 4);
+    let is_sfe = type_str == "SFe4";
+    verify_texts(&type_str, &["sfbk", "sfpk", "SFe4", "sfen"]);
     let is_sf2_pack = type_str == "sfpk";
-    let is_sfe_type = type_str == "sfen";
+    // The size of a chunk header
+    let header_size = if rf64 { 12 } else { 8 };
 
     // ── INFO chunk ───────────────────────────────────────────────────────────
     let mut info_chunk = RIFFChunk::read(&mut main_file_array, rf64, true);
-    verify_header(&info_chunk, "list");
+    verify_header(&info_chunk, "LIST");
     let info_string = read_binary_string_indexed(&mut info_chunk.data, 4);
-    verify_text(&info_string, "info");
+    verify_text(&info_string, "INFO");
 
     // Optional xdta chunk (Extended SF2 – extended sample / zone limits)
     let mut xdta_chunk: Option<RIFFChunk> = None;
     let mut dmod_chunk: Option<RIFFChunk> = None;
     let mut curve_chunk: Option<RIFFChunk> = None;
     let mut xmod_chunk: Option<RIFFChunk> = None;
-    // A second DMOD, XMOD, CURV or xdta makes an SFe file invalid (SFe 4.0, section 4.2),
-    // In an SF2 file the last one wins as before
+    // A second DMOD, XMOD, CURV or xdta makes an SFe file invalid (SFe 4.0, section 4.2).
+    // In an SF2 file a second DMOD counts as missing and a second xdta-list makes them all ignored (section 9.2)
     let mut duplicates: Vec<&str> = Vec::new();
+    let mut has_isfe = false;
 
-    while info_chunk.data.len() > info_chunk.data.current_index {
+    let mut has_version = false;
+    // Some files have a few zero bytes after the last chunk, too few for a header
+    while info_chunk.data.current_index + header_size <= info_chunk.data.len() {
         let mut chunk = RIFFChunk::read(&mut info_chunk.data, rf64, true);
         // Read full text without advancing the chunk cursor (used for most string fields)
         let text = read_binary_string(&chunk.data, chunk.data.len(), 0);
 
         match chunk.header.as_str() {
             "ifil" => {
+                has_version = true;
                 let major = read_little_endian_indexed(&mut chunk.data, 2) as u16;
                 let minor = read_little_endian_indexed(&mut chunk.data, 2) as u16;
                 bank.sound_bank_info.version.major = major;
                 bank.sound_bank_info.version.minor = minor;
             }
-            "iver" => {
+            "iver" if !is_sfe => {
                 let major = read_little_endian_indexed(&mut chunk.data, 2) as u16;
                 let minor = read_little_endian_indexed(&mut chunk.data, 2) as u16;
                 bank.sound_bank_info.rom_version = Some(SF2VersionTag { major, minor });
@@ -234,6 +188,8 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
                     }
                     SpessaLog::info("Extended SF2 found!");
                     xdta_chunk = Some(chunk);
+                } else if list_type == "ISFe" {
+                    has_isfe = true;
                 }
             }
             "ICRD" => {
@@ -260,7 +216,7 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
             "ICMT" => {
                 bank.sound_bank_info.comment = if text.is_empty() { None } else { Some(text) };
             }
-            "irom" => {
+            "irom" if !is_sfe => {
                 bank.sound_bank_info.rom_info = if text.is_empty() { None } else { Some(text) };
             }
             "isng" => {
@@ -270,24 +226,31 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
         }
     }
     bank.print_info();
-    // Generators and modulator destinations above endOper are only read from SFe banks.
-    // SFe files below version 4 used other generator numbers, read them as SF2.
     let version = &bank.sound_bank_info.version;
-    let is_sfe = is_sfe_type && version.major >= 4;
-    if is_sfe && !duplicates.is_empty() {
-        panic!("Invalid SFe file: more than one {} chunk.", duplicates[0]);
+    // Without ifil the version is the default one, which would name a version the file doesn't have
+    if is_sfe && !has_version {
+        panic!("Invalid SFe file: the ifil chunk is missing.");
     }
-    if is_sfe_type && version.major > 4 {
+    if is_sfe && version.major != 4 {
         panic!(
-            "SF parsing error: SFe version {}.{} is not supported! The file may be corrupted.",
+            "SFe version {}.{} is not supported!",
             version.major, version.minor
         );
     }
-    if is_sfe_type && !is_sfe {
-        SpessaLog::warn(&format!(
-            "SFe version {}.{} is not supported, reading as SF2!",
-            version.major, version.minor
-        ));
+    // The SFE Team's format, which is SF2 with extensions. The early drafts of SFe 4 used this type too
+    if type_str == "sfen" && version.major >= 4 && !has_isfe {
+        panic!("This is an older revision of SFe. It is not supported!");
+    }
+    if is_sfe && !duplicates.is_empty() {
+        panic!("Invalid SFe file: more than one {} chunk.", duplicates[0]);
+    }
+    if duplicates.contains(&"DMOD") {
+        SpessaLog::warn("Ignoring the DMOD chunks: there is more than one.");
+        dmod_chunk = None;
+    }
+    if duplicates.contains(&"xdta") {
+        SpessaLog::warn("Ignoring the xdta chunks: there is more than one.");
+        xdta_chunk = None;
     }
     // Modulators index the raw list (the bank's list of valid curves is not kept, see basic_soundbank.rs)
     let curves = match (is_sfe, curve_chunk.as_mut()) {
@@ -327,27 +290,40 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
         bank.reset_default_modulators();
     }
 
+    // It has the lengths of the samples (SFe 4.0, section 5.5)
+    if is_sfe && xdta_chunk.is_none() {
+        panic!("Invalid SFe file: the xdta chunk is missing.");
+    }
+
     // ── xdta extended hydra sub-chunks ───────────────────────────────────────
-    // Equivalent to: if (xdtaChunk !== undefined) { xChunks.phdr = readRIFFChunk(...); … }
-    let mut x_chunks: Option<XChunks> = if let Some(ref mut xdta) = xdta_chunk {
-        Some(XChunks {
-            phdr: RIFFChunk::read(&mut xdta.data, rf64, true),
-            pbag: RIFFChunk::read(&mut xdta.data, rf64, true),
-            pmod: RIFFChunk::read(&mut xdta.data, rf64, true),
-            pgen: RIFFChunk::read(&mut xdta.data, rf64, true),
-            inst: RIFFChunk::read(&mut xdta.data, rf64, true),
-            ibag: RIFFChunk::read(&mut xdta.data, rf64, true),
-            imod: RIFFChunk::read(&mut xdta.data, rf64, true),
-            igen: RIFFChunk::read(&mut xdta.data, rf64, true),
-            shdr: RIFFChunk::read(&mut xdta.data, rf64, true),
-        })
-    } else {
-        None
+    // https://github.com/spessasus/soundfont-proposals/blob/main/extended_limits.md
+    let mut x_list: Vec<RIFFChunk> = Vec::new();
+    if let Some(ref mut xdta) = xdta_chunk {
+        // Read the hydra chunks.
+        while x_list.len() < 9 && xdta.data.len().saturating_sub(xdta.data.current_index) >= header_size {
+            x_list.push(RIFFChunk::read(&mut xdta.data, rf64, true));
+        }
+    }
+    let has_xdta = xdta_chunk.is_some();
+    // `None` if the xdta chunk is missing or incomplete
+    let mut x_chunks: Option<XChunks> = match <[RIFFChunk; 9]>::try_from(x_list) {
+        Ok([phdr, pbag, pmod, pgen, inst, ibag, imod, igen, shdr]) => Some(XChunks {
+            phdr,
+            pbag,
+            pmod,
+            pgen,
+            inst,
+            ibag,
+            imod,
+            igen,
+            shdr,
+        }),
+        Err(_) => None,
     };
 
     // ── SDTA chunk (sample data) ─────────────────────────────────────────────
     let sdta_chunk = RIFFChunk::read(&mut main_file_array, rf64, false);
-    verify_header(&sdta_chunk, "list");
+    verify_header(&sdta_chunk, "LIST");
     let sdta_text = read_binary_string_indexed(&mut main_file_array, 4);
     verify_text(&sdta_text, "sdta");
 
@@ -360,9 +336,10 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
         panic!("SF2Pack is not supported: vorbis decoding is out of scope.");
     }
 
-    // Save the start of smpl audio data (cursor points here after reading smpl header)
-    // Equivalent to: this.sampleDataStartIndex = mainFileArray.currentIndex
-    let sample_data_start_index = main_file_array.current_index;
+    // Nothing after the chunk is sample data. A container outside it is silent in SFe,
+    // And SF2 points past it are 0 (SFe 4.0, sections 6.3, 9.2 and 9.3)
+    let start = main_file_array.current_index.min(main_file_array.len());
+    let sample_data_range = start..start.saturating_add(sample_data_chunk.size).min(main_file_array.len());
     SpessaLog::info(&format!(
         "Skipping sample chunk, length: {}",
         sdta_chunk.size.saturating_sub(4 + sdta_chunk.header_size)
@@ -375,9 +352,8 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
     // ── PDTA chunk (hydra) ───────────────────────────────────────────────────
     SpessaLog::info("Loading preset data chunk...");
     let mut preset_chunk = RIFFChunk::read(&mut main_file_array, rf64, true);
-    verify_header(&preset_chunk, "list");
-    // Consume the "pdta" FourCC from the list content
-    let _pdta_type = read_binary_string_indexed(&mut preset_chunk.data, 4);
+    verify_header(&preset_chunk, "LIST");
+    verify_text(&read_binary_string_indexed(&mut preset_chunk.data, 4), "pdta");
 
     let mut phdr_chunk = RIFFChunk::read(&mut preset_chunk.data, rf64, true);
     verify_header(&phdr_chunk, "phdr");
@@ -398,7 +374,7 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
     let mut shdr_chunk = RIFFChunk::read(&mut preset_chunk.data, rf64, true);
     verify_header(&shdr_chunk, "shdr");
 
-    if let Some(x) = &x_chunks {
+    let matches = x_chunks.as_ref().is_some_and(|x| {
         let pairs: [(&RIFFChunk, &RIFFChunk, bool); 9] = [
             (&x.phdr, &phdr_chunk, true),
             (&x.pbag, &pbag_chunk, true),
@@ -410,52 +386,32 @@ pub fn parse_sound_font2(data: Vec<u8>) -> BasicSoundBank {
             (&x.igen, &igen_chunk, false),
             (&x.shdr, &shdr_chunk, true),
         ];
-        if !pairs.iter().all(|(x, p, same_size)| {
-            x.header.to_lowercase() == p.header.to_lowercase() && (!same_size || x.size == p.size)
-        }) {
-            SpessaLog::warn("The xdta chunk does not match the pdta chunk, ignoring it.");
-            xdta_chunk = None;
-            x_chunks = None;
+        // The data is shorter than the size if the file is cut off
+        pairs.iter().all(|(x, p, same_size)| {
+            x.header == p.header && (!same_size || (x.size == p.size && x.data.len() == x.size))
+        })
+    });
+    if has_xdta && !matches {
+        // Its samples could point at the wrong data (SFe 4.0, section 5.5)
+        if is_sfe {
+            panic!("Invalid XDTA chunk: The xdta chunk does not match the pdta chunk.");
         }
+        SpessaLog::warn("The xdta chunk does not match the pdta chunk, ignoring it.");
+        x_chunks = None;
     }
 
     // ── Read samples ─────────────────────────────────────────────────────────
     SpessaLog::info("Parsing samples...");
-    // Reset cursor to start of smpl audio data
-    // Equivalent to: mainFileArray.currentIndex = this.sampleDataStartIndex
-    main_file_array.current_index = sample_data_start_index;
-
-    // `link_samples` is false when xdta is present (linked_sample_index may be extended later)
-    // Equivalent to: readSamples(shdrChunk, sampleData, xdtaChunk === undefined)
-    let link_samples = xdta_chunk.is_none();
-
-    // SmplData holds an immutable borrow of main_file_array; it is dropped at end of the block.
-    let mut sf_samples = {
-        let smpl_data = SmplData::Indexed(&main_file_array);
-        read_samples(&mut shdr_chunk, &smpl_data, link_samples)
-        // smpl_data (and the borrow on main_file_array) is dropped here
-    };
-
-    // Apply xdta extensions to samples (extend name and linked_sample_index upper bits)
-    if let Some(ref mut x) = x_chunks {
-        let dummy_f32 = [0.0f32; 1];
-        let x_smpl_data = SmplData::Float32(&dummy_f32);
-        let x_samples = read_samples(&mut x.shdr, &x_smpl_data, false);
-        if x_samples.len() == sf_samples.len() {
-            for (i, s) in sf_samples.iter_mut().enumerate() {
-                // The xdta half continues only a full name, a zero byte ends it (SFe 4.0, section 5.5)
-                if s.name.chars().count() == 20 {
-                    s.name.push_str(&x_samples[i].name);
-                }
-                s.linked_sample_index |= x_samples[i].linked_sample_index << 16;
-            }
-        }
-    }
-
-    // Trim names and convert SoundFontSample → BasicSample → add to bank
-    for mut s in sf_samples {
-        s.name = s.name.trim().to_string();
-        bank.samples.push(soundfont_sample_to_basic_sample(s));
+    let samples = read_samples(
+        &mut shdr_chunk,
+        &(*main_file_array)[sample_data_range],
+        is_sfe,
+        x_chunks.as_ref().map(|x| &x.shdr),
+    );
+    // Trim names
+    for mut s in samples {
+        s.sample.name = s.sample.name.trim().to_string();
+        bank.samples.push(s.sample);
     }
 
     // ── Read instruments ─────────────────────────────────────────────────────
@@ -725,27 +681,6 @@ mod tests {
         riff
     }
 
-    // Helper: create a SoundFontSample using Float32 smpl data (SF2Pack path)
-    fn make_float32_sf_sample(name: &str, loop_start: i64, loop_end: i64) -> SoundFontSample {
-        let f32_data = [0.1f32, 0.2, 0.3, 0.4];
-        let smpl = SmplData::Float32(&f32_data);
-        // start_byte=0, end_byte=8 → slice [0..4] = 4 float values
-        SoundFontSample::new(
-            name.to_string(),
-            0,
-            8,
-            loop_start,
-            loop_end,
-            44100,
-            60,
-            0,
-            0,
-            sample_types::MONO_SAMPLE,
-            &smpl,
-            0,
-        )
-    }
-
     // -----------------------------------------------------------------------
     // verify_header
     // -----------------------------------------------------------------------
@@ -757,9 +692,10 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_header_case_insensitive_ok() {
+    #[should_panic(expected = "Invalid chunk header")]
+    fn test_verify_header_is_case_sensitive() {
         let chunk = RIFFChunk::new("RIFF".to_string(), 0, IndexedByteArray::new(0));
-        verify_header(&chunk, "riff"); // must not panic
+        verify_header(&chunk, "riff");
     }
 
     #[test]
@@ -779,96 +715,15 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_text_case_insensitive_ok() {
-        verify_text("SFBK", "sfbk"); // must not panic
+    #[should_panic(expected = "Invalid FourCC")]
+    fn test_verify_text_is_case_sensitive() {
+        verify_text("SFBK", "sfbk");
     }
 
     #[test]
     #[should_panic(expected = "Invalid FourCC")]
     fn test_verify_text_mismatch_panics() {
         verify_text("sfpk", "sfbk");
-    }
-
-    // -----------------------------------------------------------------------
-    // soundfont_sample_to_basic_sample
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_sample_conversion_basic_fields() {
-        let s = make_float32_sf_sample("Piano C4", 10, 90);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert_eq!(bs.name, "Piano C4");
-        assert_eq!(bs.sample_rate, 44100);
-        assert_eq!(bs.original_key, 60);
-        assert_eq!(bs.pitch_correction, 0);
-        assert_eq!(bs.sample_type, sample_types::MONO_SAMPLE);
-    }
-
-    #[test]
-    fn test_sample_conversion_loop_points_positive() {
-        let s = make_float32_sf_sample("S", 5, 100);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert_eq!(bs.loop_start, 5);
-        assert_eq!(bs.loop_end, 100);
-    }
-
-    #[test]
-    fn test_sample_conversion_negative_loop_start_clamped_to_zero() {
-        let s = make_float32_sf_sample("S", -10, 50);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert_eq!(bs.loop_start, 0);
-    }
-
-    #[test]
-    fn test_sample_conversion_negative_loop_end_clamped_to_zero() {
-        let s = make_float32_sf_sample("S", 0, -5);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert_eq!(bs.loop_end, 0);
-    }
-
-    #[test]
-    fn test_sample_conversion_sf2pack_audio_data_set() {
-        // Float32 path: audio_data is pre-populated in SoundFontSample
-        let s = make_float32_sf_sample("P", 0, 0);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert!(bs.audio_data.is_some());
-        let audio = bs.audio_data.as_ref().unwrap();
-        // Slice [0..4] from [0.1, 0.2, 0.3, 0.4] → 4 samples
-        assert_eq!(audio.len(), 4);
-    }
-
-    #[test]
-    fn test_sample_conversion_sf3_compressed_data_set() {
-        // SF3 path: compressed_data should be transferred
-        let smpl_bytes = vec![0xABu8; 200];
-        let iba = IndexedByteArray::from_vec(smpl_bytes);
-        let smpl_data = SmplData::Indexed(&iba);
-        let sf3_type = sample_types::MONO_SAMPLE | SF3_BIT_FLAG;
-        let sfs = SoundFontSample::new(
-            "SF3sample".to_string(),
-            0,
-            100,
-            0,
-            0,
-            44100,
-            60,
-            0,
-            0,
-            sf3_type,
-            &smpl_data,
-            0,
-        );
-        let bs = soundfont_sample_to_basic_sample(sfs);
-        assert!(bs.is_compressed());
-        assert!(bs.audio_data.is_none());
-    }
-
-    #[test]
-    fn test_sample_conversion_transfers_linked_sample_idx() {
-        let mut s = make_float32_sf_sample("L", 0, 0);
-        s.linked_sample_idx = Some(3);
-        let bs = soundfont_sample_to_basic_sample(s);
-        assert_eq!(bs.linked_sample_idx, Some(3));
     }
 
     // -----------------------------------------------------------------------

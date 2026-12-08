@@ -2,8 +2,8 @@
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/formant_filter.ts
 use crate::synthesizer::audio_engine::effects::gs::implementation::dsp::hardware::HARDWARE_RATE;
 
-use super::biquad::Biquad;
-use super::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::svf_section::SvfSection;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 
 /// One vowel: two formants, each a 32 kHz Chamberlin state variable filter given by its frequency coefficient
 /// `F = 2 sin(pi f / 32000)` and damping `q` (about 1/Q), with a tap on its low pass (formant 1) or high pass
@@ -49,8 +49,8 @@ const TAP_GAIN: f64 = 1.25;
 
 /// One bank: the two formants of a vowel, summed.
 struct FormantBank {
-    formant1: Biquad,
-    formant2: Biquad,
+    formant1: SvfSection,
+    formant2: SvfSection,
     /// Formant 2's share of the input's `(x + x[n-1]) / 2` that its high pass does not cancel.
     average: FirstOrderFilter,
     /// 32 kHz over the host rate.
@@ -62,8 +62,8 @@ impl FormantBank {
         let mut average = FirstOrderFilter::new(sample_rate);
         average.set_low_pass(8000.0, 1.0);
         Self {
-            formant1: Biquad::new(sample_rate),
-            formant2: Biquad::new(sample_rate),
+            formant1: SvfSection::new(sample_rate),
+            formant2: SvfSection::new(sample_rate),
             average,
             scale: HARDWARE_RATE / sample_rate,
         }

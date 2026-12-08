@@ -1,7 +1,7 @@
 //! The "EQ" box of the manuals: a first order low shelf, then a first order high shelf.
 //! Ported from: src/synthesizer/audio_engine/effects/gs/implementation/dsp/blocks/shelf_eq.ts
 
-use super::first_order_filter::FirstOrderFilter;
+use crate::synthesizer::audio_engine::effects::dsp::first_order_filter::FirstOrderFilter;
 
 /// The corners of the shelves. The labels are what the manuals print, the values are where the hardware's corners
 /// really are (the low shelves sit above their labels).
